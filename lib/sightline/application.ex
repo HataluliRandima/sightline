@@ -1,20 +1,18 @@
 defmodule Sightline.Application do
-  # See https://hexdocs.pm/elixir/Application.html
-  # for more information on OTP Applications
   @moduledoc false
-
   use Application
 
+  # Only the collector and the tables it shares with the handlers start here.
+  # No telemetry handler is attached until Sightline.attach/1 is called;
+  # attaching automatically in dev only (FR2) is build-order step 5.
   @impl true
   def start(_type, _args) do
     children = [
-      # Starts a worker by calling: Sightline.Worker.start_link(arg)
-      # {Sightline.Worker, arg}
+      Sightline.Capture.Tables,
+      Sightline.Collector
     ]
 
-    # See https://hexdocs.pm/elixir/Supervisor.html
-    # for other strategies and supported options
-    opts = [strategy: :one_for_one, name: Sightline.Supervisor]
-    Supervisor.start_link(children, opts)
+    # rest_for_one: the collector reads the tables' counters at init
+    Supervisor.start_link(children, strategy: :rest_for_one, name: Sightline.Supervisor)
   end
 end

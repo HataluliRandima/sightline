@@ -1,0 +1,357 @@
+defmodule Sightline.Collector do
+  @moduledoc false
+  # Receives capture messages from the telemetry handlers and keeps the last
+  # `max_units` units of work with at most `max_queries_per_unit` queries each
+  # (FR9). Everything older is dropped and counted. All per-query work that is
+  # not a copy of small data (call-site resolution, time conversion) happens
+  # here, outside the host processes (NFR3).
+  #
+  # Messages (sent through Sightline.Capture.Shedder):
+  #
+  #   {:sightline, :start, id, pid, attrs}
+  #   {:sightline, :stop, id, duration_native, status}
+  #   {:sightline, :query, owner, raw_query}
+  #
+  # where owner is a unit id (integer), {:other, gap_id, pid, view, socket_id}
+  # for a LiveView process between callbacks, or {:background, pid}.
+
+  use GenServer
+
+  alias Sightline.{CallSite, Query, Unit}
+  alias Sightline.Capture.{Shedder, Tables}
+
+  defstruct units: %{},
+            order: :queue.new(),
+            config: nil,
+            call_site_ctx: nil,
+            monitors: %{},
+            background: %{},
+            last_evicted: 0,
+            dropped_units: 0,
+            dropped_queries: 0,
+            orphan_queries: 0,
+            seq: 0
+
+  ## API
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @doc "Applies a `Sightline.Config` map; `otp_apps` is the resolved list."
+  def configure(config, otp_apps), do: GenServer.call(__MODULE__, {:configure, config, otp_apps})
+
+  @doc "Units of work, newest first."
+  def units, do: GenServer.call(__MODULE__, :units)
+
+  def unit(id), do: GenServer.call(__MODULE__, {:unit, id})
+
+  def stats, do: GenServer.call(__MODULE__, :stats)
+
+  def reset, do: GenServer.call(__MODULE__, :reset)
+
+  ## Callbacks
+
+  @impl true
+  def init(_opts) do
+    # anything sent to a previous incarnation is gone
+    Shedder.reset_in_flight()
+    # large bursts stay off the process heap (NFR2)
+    Process.flag(:message_queue_data, :off_heap)
+    config = Sightline.Config.build()
+    {:ok, configure_state(%__MODULE__{}, config, config.otp_apps || [])}
+  end
+
+  @impl true
+  def handle_call({:configure, config, otp_apps}, _from, state) do
+    {:reply, :ok, state |> configure_state(config, otp_apps) |> enforce_unit_cap()}
+  end
+
+  def handle_call(:units, _from, state) do
+    units =
+      state.order
+      |> :queue.to_list()
+      |> Enum.reverse()
+      |> Enum.flat_map(fn id ->
+        case state.units do
+          %{^id => unit} -> [finalize(unit)]
+          _ -> []
+        end
+      end)
+
+    {:reply, units, state}
+  end
+
+  def handle_call({:unit, id}, _from, state) do
+    {:reply, state.units |> Map.get(id) |> finalize(), state}
+  end
+
+  def handle_call(:stats, _from, state) do
+    counters = Tables.counters()
+
+    stats = %{
+      units: map_size(state.units),
+      dropped_units: state.dropped_units,
+      dropped_queries: state.dropped_queries,
+      orphan_queries: state.orphan_queries,
+      shed_messages: :counters.get(counters, Tables.shed_slot()),
+      in_flight: :counters.get(counters, Tables.in_flight_slot()),
+      handler_failures: :counters.get(counters, Tables.failures_slot()),
+      max_units: state.config.max_units,
+      max_queries_per_unit: state.config.max_queries_per_unit
+    }
+
+    {:reply, stats, state}
+  end
+
+  def handle_call(:reset, _from, state) do
+    counters = Tables.counters()
+    :counters.put(counters, Tables.shed_slot(), 0)
+    :counters.put(counters, Tables.failures_slot(), 0)
+
+    {:reply, :ok,
+     %{
+       state
+       | units: %{},
+         order: :queue.new(),
+         background: %{},
+         dropped_units: 0,
+         dropped_queries: 0,
+         orphan_queries: 0
+     }}
+  end
+
+  @impl true
+  def handle_info({:sightline, :start, id, pid, attrs}, state) do
+    Shedder.handled()
+    state = monitor(state, pid)
+
+    state =
+      case state.units do
+        %{^id => unit} ->
+          # a query for this unit arrived before its start (different senders)
+          put_in(state.units[id], struct(unit, Map.put(attrs, :pid, pid)))
+
+        _ ->
+          insert_unit(state, struct(%Unit{id: id, pid: pid}, attrs))
+      end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:sightline, :stop, id, duration, status}, state) do
+    Shedder.handled()
+
+    state =
+      case state.units do
+        %{^id => unit} ->
+          duration_us = System.convert_time_unit(duration, :native, :microsecond)
+          put_in(state.units[id], %{unit | status: status, duration_us: duration_us})
+
+        _ ->
+          state
+      end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:sightline, :query, owner, raw}, state) do
+    Shedder.handled()
+    {state, unit_id} = owner_unit(state, owner)
+    {:noreply, add_query(state, unit_id, raw)}
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    # a process that died without closing its spans (killed, or a crash that
+    # skipped telemetry's :exception event) must not leave an owners row
+    :ets.delete(Tables.table(), pid)
+    {:noreply, %{state | monitors: Map.delete(state.monitors, pid)}}
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  ## Units
+
+  defp configure_state(state, config, otp_apps) do
+    %{state | config: config, call_site_ctx: CallSite.new_ctx(otp_apps, config.skip_modules)}
+  end
+
+  defp monitor(state, pid) when is_pid(pid) do
+    if Map.has_key?(state.monitors, pid) do
+      state
+    else
+      %{state | monitors: Map.put(state.monitors, pid, Process.monitor(pid))}
+    end
+  end
+
+  defp monitor(state, _), do: state
+
+  defp insert_unit(state, %Unit{id: id} = unit) do
+    %{state | units: Map.put(state.units, id, unit), order: :queue.in(id, state.order)}
+    |> enforce_unit_cap()
+  end
+
+  # FR9: keep the newest max_units units; count what is dropped
+  defp enforce_unit_cap(state) do
+    if map_size(state.units) > state.config.max_units do
+      {{:value, id}, order} = :queue.out(state.order)
+      {unit, units} = Map.pop(state.units, id)
+
+      state = %{
+        state
+        | order: order,
+          units: units,
+          dropped_units: state.dropped_units + if(unit, do: 1, else: 0),
+          last_evicted: max_id(state.last_evicted, id),
+          background: drop_background(state.background, unit)
+      }
+
+      enforce_unit_cap(state)
+    else
+      state
+    end
+  end
+
+  defp max_id(current, id) when is_integer(id), do: max(current, id)
+  defp max_id(current, _id), do: current
+
+  defp drop_background(background, %Unit{kind: :background, pid: pid, id: id}) do
+    case background do
+      %{^pid => {^id, _last}} -> Map.delete(background, pid)
+      _ -> background
+    end
+  end
+
+  defp drop_background(background, _unit), do: background
+
+  # Resolves the unit a query belongs to, creating it when needed.
+  defp owner_unit(state, id) when is_integer(id) do
+    cond do
+      Map.has_key?(state.units, id) ->
+        {state, id}
+
+      id <= state.last_evicted ->
+        # the unit was already dropped (FR9); so is the query
+        {state, :evicted}
+
+      true ->
+        # the query overtook its unit's start message
+        {insert_unit(state, %Unit{id: id}), id}
+    end
+  end
+
+  defp owner_unit(state, {:other, gap, pid, view, socket_id}) do
+    id = {:other, gap}
+
+    if Map.has_key?(state.units, id) do
+      {state, id}
+    else
+      unit = %Unit{
+        id: id,
+        kind: :other,
+        pid: pid,
+        view: view,
+        socket_id: socket_id,
+        connected?: true,
+        started_at: System.system_time(:microsecond)
+      }
+
+      {insert_unit(state, unit), id}
+    end
+  end
+
+  defp owner_unit(state, {:background, pid}) do
+    now = System.monotonic_time(:millisecond)
+    idle = state.config.background_idle_ms
+
+    case state.background do
+      %{^pid => {id, last}} when now - last <= idle and is_map_key(state.units, id) ->
+        {%{state | background: Map.put(state.background, pid, {id, now})}, id}
+
+      _ ->
+        id = {:background, System.unique_integer([:positive, :monotonic])}
+
+        unit = %Unit{
+          id: id,
+          kind: :background,
+          pid: pid,
+          status: :ok,
+          started_at: System.system_time(:microsecond)
+        }
+
+        state = insert_unit(state, unit)
+        {%{state | background: Map.put(state.background, pid, {id, now})}, id}
+    end
+  end
+
+  ## Queries
+
+  defp add_query(state, :evicted, _raw) do
+    %{state | orphan_queries: state.orphan_queries + 1}
+  end
+
+  defp add_query(state, unit_id, raw) do
+    case state.units do
+      %{^unit_id => unit} ->
+        total_us = to_us(raw.times[:total_time])
+
+        unit = %{
+          unit
+          | query_count: unit.query_count + 1,
+            db_time_us: unit.db_time_us + (total_us || 0)
+        }
+
+        if length_ok?(unit, state.config.max_queries_per_unit) do
+          {query, state} = build_query(state, raw, total_us)
+          put_in(state.units[unit_id], %{unit | queries: [query | unit.queries]})
+        else
+          state =
+            put_in(state.units[unit_id], %{unit | dropped_queries: unit.dropped_queries + 1})
+
+          %{state | dropped_queries: state.dropped_queries + 1}
+        end
+
+      _ ->
+        # the unit was evicted while this query was being placed
+        %{state | orphan_queries: state.orphan_queries + 1}
+    end
+  end
+
+  defp length_ok?(%Unit{query_count: count, dropped_queries: dropped}, max),
+    do: count - dropped <= max
+
+  defp build_query(state, raw, total_us) do
+    {call_site, status, ctx} =
+      CallSite.resolve(raw.stacktrace, raw.initial_call, raw.repo, state.call_site_ctx)
+
+    query = %Query{
+      seq: state.seq,
+      sql: raw.sql,
+      sql_truncated?: raw.sql_truncated?,
+      repo: raw.repo,
+      source: raw.source,
+      num_rows: raw.num_rows,
+      result: raw.result,
+      queue_us: to_us(raw.times[:queue_time]),
+      query_us: to_us(raw.times[:query_time]),
+      decode_us: to_us(raw.times[:decode_time]),
+      total_us: total_us,
+      params_hash: raw.params_hash,
+      pid: raw.pid,
+      via: raw.via,
+      call_site: call_site,
+      call_site_status: status,
+      stack_frames: if(is_list(raw.stacktrace), do: length(raw.stacktrace), else: 0)
+    }
+
+    {query, %{state | seq: state.seq + 1, call_site_ctx: ctx}}
+  end
+
+  defp to_us(nil), do: nil
+
+  defp to_us(native) when is_integer(native),
+    do: System.convert_time_unit(native, :native, :microsecond)
+
+  defp to_us(_), do: nil
+
+  defp finalize(nil), do: nil
+  defp finalize(%Unit{} = unit), do: %{unit | queries: Enum.reverse(unit.queries)}
+end
