@@ -1,0 +1,307 @@
+defmodule Fixture.Router do
+  @moduledoc false
+  use Phoenix.Router
+  import Phoenix.LiveView.Router
+
+  pipeline :browser do
+    plug :fetch_session
+    plug :fetch_query_params
+  end
+
+  scope "/" do
+    pipe_through :browser
+
+    live "/posts", Fixture.PostsLive
+    live "/preloaded", Fixture.PreloadedLive
+    get "/plain/posts", Fixture.PostController, :index
+  end
+end
+
+defmodule Fixture.Endpoint do
+  @moduledoc false
+  use Phoenix.Endpoint, otp_app: :sightline
+
+  @session_options [store: :cookie, key: "_fixture", signing_salt: "sightline-fx"]
+
+  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]
+
+  plug Plug.Session, @session_options
+  plug Fixture.Router
+end
+
+defmodule Fixture.ErrorHTML do
+  @moduledoc false
+  def render(template, _assigns), do: Phoenix.Controller.status_message_from_template(template)
+end
+
+defmodule Fixture.PostController do
+  @moduledoc false
+  use Phoenix.Controller, formats: [:html]
+
+  alias Fixture.{Author, Post, Repo}
+
+  # P6: an N+1 in a plain controller action (HTTP request unit, FR6)
+  def index(conn, _params) do
+    posts = Repo.all(Post)
+    # sightline:P6
+    names = Enum.map(posts, fn post -> Repo.get(Author, post.author_id).name end)
+    text(conn, Enum.join(names, ","))
+  end
+end
+
+defmodule Fixture.Helpers do
+  @moduledoc false
+  # FR8: a query behind two app-level helpers; the call site is the innermost
+  # app frame, the line that calls the repo.
+  alias Fixture.{Post, Repo}
+
+  def outer, do: {:outer, middle()}
+  defp middle, do: {:middle, inner()}
+  # sightline:HELPERS
+  defp inner, do: Repo.all(Post)
+end
+
+defmodule Fixture.LibChain do
+  @moduledoc false
+  # FR8 depth probe: `n` frames that the call-site resolver is told to treat
+  # as library code (not the app's own modules) between the app's call and
+  # the repo. The non-tail recursion keeps every frame on the stack.
+  alias Fixture.{Post, Repo}
+
+  def call(0), do: Repo.all(Post)
+  def call(n) when n > 0, do: {:lib, call(n - 1)}
+end
+
+defmodule Fixture.PostsLive do
+  @moduledoc false
+  # The planted scenarios of the fixture manifest (Fixture.Expectations).
+  # Every line that issues a query under test carries a `# sightline:<ID>`
+  # marker so tests can assert exact call sites (FR8) without hardcoding line
+  # numbers.
+  use Phoenix.LiveView
+
+  import Ecto.Query
+
+  alias Fixture.{Author, Comment, Post, Repo, Tag}
+
+  @impl true
+  def mount(_params, _session, socket) do
+    # sightline:MOUNT
+    posts = Repo.all(from p in Post, order_by: p.id)
+
+    if connected?(socket) do
+      # P1: comments loaded one post at a time (FR11's acceptance example)
+      # sightline:P1
+      _ = Enum.map(posts, fn post -> Repo.preload(post, :comments) end)
+    end
+
+    {:ok, assign(socket, posts: posts, show_badges: false, show_cards: false, result: nil)}
+  end
+
+  @impl true
+  def handle_params(%{"view" => "paged"}, _uri, socket) do
+    # N3: the same query shape from three different call sites (pagination)
+    # sightline:N3a
+    page1 = Repo.all(from p in Post, order_by: p.id, limit: 3, offset: 0)
+    # sightline:N3b
+    page2 = Repo.all(from p in Post, order_by: p.id, limit: 3, offset: 3)
+    # sightline:N3c
+    page3 = Repo.all(from p in Post, order_by: p.id, limit: 3, offset: 6)
+    {:noreply, assign(socket, result: length(page1 ++ page2 ++ page3))}
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_event("save", %{"id" => id}, socket) do
+    # X1: FR6's acceptance example, one query inside handle_event("save", ...)
+    # sightline:X1
+    post = Repo.get!(Post, id)
+    {:noreply, assign(socket, result: post.id)}
+  end
+
+  def handle_event("load_authors", _params, socket) do
+    # P2: one author lookup per post
+    # sightline:P2
+    authors = Enum.map(socket.assigns.posts, fn p -> Repo.get(Author, p.author_id) end)
+    {:noreply, assign(socket, result: length(authors))}
+  end
+
+  def handle_event("stats", _params, socket) do
+    # P5: per-post queries run in Task.async children (FR7)
+    counts =
+      socket.assigns.posts
+      |> Enum.map(fn post ->
+        Task.async(fn ->
+          # sightline:P5
+          Repo.aggregate(from(c in Comment, where: c.post_id == ^post.id), :count)
+        end)
+      end)
+      |> Task.await_many()
+
+    {:noreply, assign(socket, result: Enum.sum(counts))}
+  end
+
+  def handle_event("preload_all", _params, socket) do
+    # N2: one preload of two associations; Ecto runs the two association
+    # queries in parallel preloader tasks (FR7, FR8)
+    # sightline:N2
+    posts = Repo.preload(socket.assigns.posts, [:comments, :tags])
+    {:noreply, assign(socket, result: length(posts))}
+  end
+
+  def handle_event("twice", _params, socket) do
+    # N4: the same call site twice, below the N+1 threshold of 3
+    # sightline:N4
+    loaded = for post <- Enum.take(socket.assigns.posts, 2), do: Repo.preload(post, :comments)
+    {:noreply, assign(socket, result: length(loaded))}
+  end
+
+  def handle_event("dup", _params, socket) do
+    # N5: the same SQL with the same parameters twice (FR13), not an N+1
+    [first | _] = socket.assigns.posts
+    # sightline:N5a
+    a = Repo.get(Post, first.id)
+    # sightline:N5b
+    b = Repo.get(Post, first.id)
+    {:noreply, assign(socket, result: a.id == b.id)}
+  end
+
+  def handle_event("bulk_insert", _params, socket) do
+    # N6: inserts in a loop inside a transaction
+    {:ok, tags} =
+      Repo.transaction(fn ->
+        # sightline:N6
+        for i <- 1..5, do: Repo.insert!(%Tag{name: "bulk-#{i}"})
+      end)
+
+    {:noreply, assign(socket, result: length(tags))}
+  end
+
+  def handle_event("badges", _params, socket),
+    do: {:noreply, assign(socket, show_badges: true)}
+
+  def handle_event("cards", _params, socket),
+    do: {:noreply, assign(socket, show_cards: true)}
+
+  def handle_event("crash", _params, socket) do
+    # sightline:CRASH
+    _ = Repo.get(Post, hd(socket.assigns.posts).id)
+    raise "planted crash"
+  end
+
+  def handle_event("helpers", _params, socket) do
+    {:noreply, assign(socket, result: Fixture.Helpers.outer())}
+  end
+
+  def handle_event("lib_chain", %{"n" => n}, socket) do
+    n = if is_binary(n), do: String.to_integer(n), else: n
+    {:noreply, assign(socket, result: Fixture.LibChain.call(n))}
+  end
+
+  def handle_event("no_stack", _params, socket) do
+    # sightline:NO_STACK
+    posts = Fixture.RepoNoStack.all(Post)
+    {:noreply, assign(socket, result: length(posts))}
+  end
+
+  @impl true
+  def handle_info(:refresh, socket) do
+    # P4: an N+1 in handle_info, which LiveView does not instrument (DESIGN.md
+    # section 1); it must land in the LiveView's "Other" unit (FR6)
+    # sightline:P4
+    authors = Enum.map(socket.assigns.posts, fn p -> Repo.get(Author, p.author_id) end)
+    {:noreply, assign(socket, result: length(authors))}
+  end
+
+  # P7: a function component that queries per row, run during render
+  def author_badge(assigns) do
+    # sightline:P7
+    author = Repo.get(Author, assigns.author_id)
+    assigns = assign(assigns, :name, author.name)
+
+    ~H"""
+    <span class="badge"><%= @name %></span>
+    """
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id="posts">
+      <p :for={post <- @posts} id={"post-#{post.id}"}>
+        <%= post.title %>
+        <.author_badge :if={@show_badges} author_id={post.author_id} />
+      </p>
+      <div :if={@show_cards}>
+        <.live_component
+          :for={post <- @posts}
+          module={Fixture.CommentCard}
+          id={"card-#{post.id}"}
+          post={post}
+        />
+      </div>
+      <span id="result"><%= inspect(@result) %></span>
+    </div>
+    """
+  end
+end
+
+defmodule Fixture.CommentCard do
+  @moduledoc false
+  use Phoenix.LiveComponent
+
+  import Ecto.Query
+
+  alias Fixture.{Author, Comment, Repo}
+
+  @impl true
+  def update(assigns, socket) do
+    # P3: each component instance loads its post's author in update/2
+    # sightline:P3
+    author = Repo.get(Author, assigns.post.author_id)
+    {:ok, socket |> assign(assigns) |> assign(:author, author)}
+  end
+
+  @impl true
+  def handle_event("like", _params, socket) do
+    comments = Repo.all(from c in Comment, where: c.post_id == ^socket.assigns.post.id)
+    # P8: one author lookup per comment in a LiveComponent event
+    # sightline:P8
+    Enum.each(comments, fn c -> Repo.get(Author, c.author_id) end)
+    {:noreply, socket}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id={@id}><%= @author.name %></div>
+    """
+  end
+end
+
+defmodule Fixture.PreloadedLive do
+  @moduledoc false
+  use Phoenix.LiveView
+
+  alias Fixture.{Post, Repo}
+
+  @impl true
+  def mount(_params, _session, socket) do
+    if connected?(socket) do
+      # N1: the preloaded version of P1, two queries in total
+      # sightline:N1
+      posts = Post |> Repo.all() |> Repo.preload(:comments)
+      {:ok, assign(socket, count: length(posts))}
+    else
+      {:ok, assign(socket, count: 0)}
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <span id="count"><%= @count %></span>
+    """
+  end
+end
