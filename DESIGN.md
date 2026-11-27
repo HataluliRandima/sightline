@@ -79,7 +79,7 @@ any span (`handle_info`, `handle_async`, `handle_call`, `terminate`) go to an
   are included in telemetry events and logs"; `ecto_sql/CHANGELOG.md`:
   "Optionally log last known call, publish stacktrace in telemetry"). Ecto SQL
   3.13.0 added `:log_stacktrace_mfa`, which affects logs only.
-- Capture point: `Ecto.Repo.Supervisor.tuplet/2` calls
+- Capture point: the internal `tuplet/2` function of Ecto's repo supervisor calls
   `:erlang.process_info(self(), :current_stacktrace)` in the calling process
   when the option is on (`ecto/lib/ecto/repo/supervisor.ex`, 3.9.6 through
   3.13.0).

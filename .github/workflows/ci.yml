@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # NFR4: Elixir 1.15+, OTP 26+, Phoenix 1.7+, LiveView 0.20.2+ and 1.x,
+  # Ecto SQL 3.10+. Each cell pins one LiveView minor (SIGHTLINE_LV) and
+  # resolves the rest fresh (no lock file), on SQLite.
+  test:
+    name: test (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }} / LiveView ${{ matrix.live_view }}${{ matrix.ecto_sql && format(' / Ecto SQL {0}', matrix.ecto_sql) || '' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MIX_ENV: test
+      SIGHTLINE_LV: ${{ matrix.live_view }}
+      SIGHTLINE_ECTO_SQL: ${{ matrix.ecto_sql }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # minimum supported versions: Phoenix 1.7 comes with LiveView 0.20
+          - elixir: "1.15"
+            otp: "26"
+            live_view: "0.20"
+            ecto_sql: "3.10"
+          - elixir: "1.17"
+            otp: "27"
+            live_view: "1.0"
+          - elixir: "1.18"
+            otp: "27"
+            live_view: "1.1"
+          - elixir: "1.19"
+            otp: "28"
+            live_view: "1.2"
+          - elixir: "1.20"
+            otp: "29"
+            live_view: "1.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - name: Cache deps and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-test-${{ runner.os }}-${{ matrix.otp }}-${{ matrix.elixir }}-lv${{ matrix.live_view }}-${{ hashFiles('mix.exs') }}
+          restore-keys: |
+            mix-test-${{ runner.os }}-${{ matrix.otp }}-${{ matrix.elixir }}-lv${{ matrix.live_view }}-
+
+      # pinned cells resolve their own versions instead of the committed lock
+      - run: rm -f mix.lock
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get
+      - run: mix deps.tree --only test | grep -E 'phoenix_live_view|ecto_sql|phoenix ' | head -5
+      - run: mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors
+
+  # FR5: capture works with the Postgres, MySQL and SQLite adapters.
+  adapters:
+    name: test (${{ matrix.db }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MIX_ENV: test
+      SIGHTLINE_DB: ${{ matrix.db }}
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgres, mysql]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -uroot -pmysql" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - name: Cache deps and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-adapters-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            mix-adapters-${{ runner.os }}-
+
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get
+      - run: mix test --warnings-as-errors
+
+  quality:
+    name: format, docs, package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          # the formatter's output can differ between Elixir versions; check
+          # with the version the code base is formatted with
+          elixir-version: "1.17"
+          otp-version: "27"
+
+      - name: Cache deps and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-dev-${{ runner.os }}-27-1.17-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            mix-dev-${{ runner.os }}-27-1.17-
+
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix deps.unlock --check-unused
+      - run: mix hex.audit
+      - run: mix compile --warnings-as-errors
+      - run: mix docs --warnings-as-errors
+      - name: Build Hex package (and show its contents)
+        run: mix hex.build --unpack --output _pkg && find _pkg -type f | sort

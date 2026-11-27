@@ -1,0 +1,98 @@
+defmodule Sightline.MixProject do
+  use Mix.Project
+
+  @version "0.1.0-dev"
+  @source_url "https://github.com/HataluliRandima/sightline"
+
+  def project do
+    [
+      app: :sightline,
+      version: @version,
+      elixir: "~> 1.15",
+      start_permanent: Mix.env() == :prod,
+      elixirc_paths: elixirc_paths(Mix.env()),
+      deps: deps(),
+      # scripts/matrix.sh keeps one lock file per pinned version combination
+      lockfile: System.get_env("SIGHTLINE_LOCKFILE", "mix.lock"),
+      description:
+        "Dev-only Phoenix toolbar that shows the Ecto queries behind every LiveView event, " <>
+          "flags N+1 queries with the line to fix, and ships ExUnit query assertions.",
+      package: package(),
+      docs: docs(),
+      source_url: @source_url,
+      homepage_url: @source_url
+    ]
+  end
+
+  def application do
+    [
+      extra_applications: [:logger],
+      mod: {Sightline.Application, []}
+    ]
+  end
+
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_), do: ["lib"]
+
+  # NFR4/NFR6: Phoenix, LiveView, Ecto SQL and :telemetry are the only runtime
+  # dependencies. The SIGHTLINE_* environment variables pin versions for the
+  # CI matrix; with none set, the newest compatible versions are used.
+  defp deps do
+    [
+      {:telemetry, "~> 1.0"},
+      {:phoenix, phoenix_requirement()},
+      {:phoenix_live_view, live_view_requirement()},
+      {:ecto_sql, ecto_sql_requirement()},
+
+      # fixture app (test only): database adapters and the HTML parser that
+      # Phoenix.LiveViewTest needs (floki up to LiveView 1.0, lazy_html from 1.1)
+      {:ecto_sqlite3, ">= 0.0.0", only: :test},
+      {:postgrex, ">= 0.0.0", only: :test},
+      {:myxql, ">= 0.0.0", only: :test},
+      {:floki, ">= 0.30.0", only: :test},
+      {:lazy_html, ">= 0.1.0", only: :test},
+      {:jason, "~> 1.0", only: :test},
+      {:ex_doc, "~> 0.34", only: :dev, runtime: false}
+    ]
+  end
+
+  # LiveView 0.20.2 is the first release with LiveComponent update and render
+  # telemetry (DESIGN.md section 1).
+  defp live_view_requirement do
+    case System.get_env("SIGHTLINE_LV") do
+      nil -> "~> 0.20.2 or ~> 1.0"
+      "0.20" -> "~> 0.20.2"
+      minor -> "~> #{minor}.0"
+    end
+  end
+
+  defp phoenix_requirement do
+    case System.get_env("SIGHTLINE_LV") do
+      "0.20" -> "~> 1.7.0"
+      _ -> "~> 1.7"
+    end
+  end
+
+  defp ecto_sql_requirement do
+    case System.get_env("SIGHTLINE_ECTO_SQL") do
+      nil -> "~> 3.10"
+      minor -> "~> #{minor}.0"
+    end
+  end
+
+  defp package do
+    [
+      licenses: ["MIT"],
+      links: %{"GitHub" => @source_url},
+      files: ~w(lib mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      source_ref: "v#{@version}",
+      extras: ["README.md", "DESIGN.md", "SPEC.md", "CHANGELOG.md"]
+    ]
+  end
+end
