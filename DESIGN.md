@@ -1,0 +1,161 @@
+# Sightline design decisions
+
+Answers to the spec's blocking open questions ([SPEC.md](SPEC.md), "Open
+questions"), each checked against the real package source, not memory. Package
+sources were fetched with `mix hex.package fetch <pkg> <version> --unpack` on
+2026-11-27. Paths below are relative to each unpacked package.
+
+Versions read: phoenix_live_view 0.20.0 through 0.20.17 (every patch release),
+1.0.0, 1.0.17, 1.1.0, 1.1.20, 1.2.15 (latest); ecto 3.9.6, 3.10.0, 3.13.0;
+ecto_sql 3.9.2, 3.10.0, 3.11.0, 3.12.0, 3.13.5, 3.14.0 (latest); phoenix
+1.7.0, 1.8.1; phoenix_live_reload 1.6.0.
+
+## Summary
+
+| Question | Answer | Consequence |
+| --- | --- | --- |
+| Which LiveView callbacks emit telemetry? | `mount`, `handle_params`, `handle_event` (LiveView) and `handle_event` (LiveComponent) in every version from 0.20.0 to 1.2.15. LiveComponent `update` and LiveView `render` from **0.20.2**. **No event for `handle_info`, `handle_async` or `handle_call`** in any version. | FR6 is achievable as written on 0.20.2+. `handle_info` work can only land in "Other", which FR6 already allows. |
+| Which Ecto SQL version added `stacktrace`? | **Ecto 3.8.0 and Ecto SQL 3.8.0** (both 2022-04-26). | Does not constrain NFR4; the 3.10 floor stays. |
+| What does the stacktrace give? | `:erlang.process_info(self(), :current_stacktrace)` taken in the calling process, so it is truncated to the VM's `backtrace_depth`, **default 8 frames**. | FR8 can fail on deep call stacks. Measure in step 1 (see "Risks found"). |
+| How does the toolbar get data without the app's LiveSocket? | Server-Sent Events served by Sightline's own plug, consumed with the browser's native `EventSource` inside the shadow DOM. | No `socket` line in the endpoint, no route in the router, no dependency on the app's `phoenix.js` or LiveView JS version. |
+| Is `sightline` free on Hex? | **Yes**: `mix hex.info sightline` returns "No package with name sightline". GitHub search for `sightline` in Elixir returns 0 repositories. | Claim it with a 0.0.1 placeholder when you are ready (needs your Hex account). |
+| Is phoenix_profiler active again? | **No.** Latest Hex release 0.2.1 (2023-01-26); `mcrumm/phoenix_profiler` last pushed 2023-07-12. | The differentiation table stands. |
+
+## 1. LiveView telemetry events
+
+Emission sites, from `grep ':telemetry.span\|:telemetry.execute'` over `lib/`:
+
+| Event (span: `:start`, `:stop`, `:exception`) | 0.20.0–0.20.1 | 0.20.2–0.20.17 | 1.0.x | 1.1.x | 1.2.15 | Emitted in |
+| --- | --- | --- | --- | --- | --- | --- |
+| `[:phoenix, :live_view, :mount]` | yes | yes | yes | yes | yes | `utils.ex` |
+| `[:phoenix, :live_view, :handle_params]` | yes | yes | yes | yes | yes | `utils.ex` |
+| `[:phoenix, :live_view, :handle_event]` | yes | yes | yes | yes | yes | `channel.ex` |
+| `[:phoenix, :live_component, :handle_event]` | yes | yes | yes | yes | yes | `channel.ex` |
+| `[:phoenix, :live_component, :update]` | **no** | yes (1 site) | yes (3 sites) | yes (3 sites) | yes (3 sites) | `diff.ex` |
+| `[:phoenix, :live_view, :render]` | **no** | yes | yes | yes | yes (+ `diff.ex`) | `channel.ex` |
+| `[:phoenix, :live_component, :destroyed]` (execute) | no | no | no | yes | yes | `channel.ex` |
+
+0.20.0 and 0.20.1 were checked individually: they have neither the
+`live_component, :update` span (`diff.ex`) nor the `live_view, :render` span
+(`channel.ex`); 0.20.2 is the first release with both.
+
+Start metadata (identical in 0.20.0 and 1.2.15):
+
+- `mount`: `%{socket, params, session, uri}`
+- `handle_params`: `%{socket, params, uri}`
+- `handle_event`: `%{socket, event, params}`
+- LiveComponent `handle_event`: `%{socket, component, event, params}`
+- LiveComponent `update`: `%{socket, component, assigns_sockets}` (one span
+  per component module per render, covering a batch of component instances)
+
+All spans run synchronously in the process that executes the callback: the
+HTTP request process for the disconnected (dead) render, the LiveView process
+once connected. `socket.transport_pid` is `nil` in the dead render.
+
+HTTP requests: Phoenix emits `[:phoenix, :router_dispatch, :start | :stop |
+:exception]` itself (`phoenix/router.ex`, 1.7.0 and 1.8.1), wrapping the router
+pipelines and the dispatched plug, which includes the LiveView dead render. It
+does not depend on the app's `Plug.Telemetry` configuration, unlike
+`[:phoenix, :endpoint, ...]`. Queries in endpoint plugs before the router are
+outside it; the step-5 plug can widen the request unit.
+
+**Decision.** Units of work are opened and closed by these spans: request
+(`router_dispatch`), LiveView `mount`, `handle_params`, `handle_event`,
+LiveComponent `update` and `handle_event`. Spans nest (a dead `mount` inside a
+request), so each process keeps a stack. Queries in a LiveView process outside
+any span (`handle_info`, `handle_async`, `handle_call`, `terminate`) go to an
+"Other" unit for that LiveView, one per gap between instrumented callbacks.
+
+## 2. Ecto query telemetry and `stacktrace`
+
+- `[app, :repo, :query]` (prefix = the repo's `:telemetry_prefix`) carries
+  measurements `idle_time`, `queue_time`, `query_time`, `decode_time`,
+  `total_time` (native units, each may be absent) and metadata `type`, `repo`,
+  `result`, `params`, `cast_params`, `query`, `source`, `stacktrace`,
+  `options` (`ecto/lib/ecto/repo.ex`, 3.13.0; 3.10.0 is the same apart from
+  the `:telemetry_options` doc line).
+- `stacktrace: true` was introduced in Ecto 3.8.0 and Ecto SQL 3.8.0
+  (`ecto/CHANGELOG.md`: "[Ecto.Repo] Allow `stacktrace: true` so stacktraces
+  are included in telemetry events and logs"; `ecto_sql/CHANGELOG.md`:
+  "Optionally log last known call, publish stacktrace in telemetry"). Ecto SQL
+  3.13.0 added `:log_stacktrace_mfa`, which affects logs only.
+- Capture point: `Ecto.Repo.Supervisor.tuplet/2` calls
+  `:erlang.process_info(self(), :current_stacktrace)` in the calling process
+  when the option is on (`ecto/lib/ecto/repo/supervisor.ex`, 3.9.6 through
+  3.13.0).
+- Parallel preloads keep the caller's stacktrace: the preloader receives the
+  already-built tuplet and passes it into `Task.async_stream`
+  (`ecto/lib/ecto/repo/preloader.ex`, 3.13.0). FR8 therefore works for FR7's
+  parallel-preload case.
+- `[:ecto, :repo, :init]` is emitted whenever a repo starts, with `repo` and
+  `opts` (3.9.6, 3.10.0, 3.13.0). Sightline starts before the host app, so it
+  can discover repos and their prefixes from this event; an explicit `repos:`
+  option covers repos started before Sightline attached (tests).
+
+**Decision.** Record call sites from `metadata.stacktrace`. The "app's own
+modules" are the modules whose `:application.get_application/1` is one of the
+host OTP apps (configurable), so dependency frames such as Ecto's and
+Phoenix's are skipped.
+
+## 3. Toolbar transport
+
+Prior art: `Phoenix.LiveReloader` injects an iframe in `register_before_send`
+and needs its own `socket "/phoenix/live_reload/socket"` line in the endpoint
+(`phoenix_live_reload/lib/phoenix_live_reload/live_reloader.ex`, 1.6.0).
+
+| Option | Extra setup lines | Shares app JS/LiveSocket | Verdict |
+| --- | --- | --- | --- |
+| Own Phoenix socket + channel | a `socket` line in the endpoint (breaks FR1's two lines) | needs `phoenix.js`, version coupling | rejected |
+| LiveView in an iframe | a route in the router | separate page, but coupled to the app's LiveView JS version | rejected |
+| **SSE from Sightline's plug** | none: the FR1 plug serves `/__sightline/*` | no: native `EventSource`, plain JS in the shadow DOM | **chosen** |
+
+The plug (FR1, code-reloading block) injects the toolbar tag with a page token
+and serves the static JS/CSS and an `text/event-stream` endpoint. The dead
+render and the connected LiveView share `socket.id`, which links the page to
+its LiveView process. To verify in step 4: heartbeats keep the stream open
+under both Bandit and Cowboy idle timeouts, and the HTTP/1.1 six-connections-
+per-host limit with many open tabs.
+
+## 4. Capture architecture (step 1)
+
+```mermaid
+flowchart LR
+  subgraph Host["Host processes (request, LiveView, Task)"]
+    S["span start/stop handlers<br/>push/pop unit stack (pdict)<br/>ETS: pid -> current unit"]
+    Q["repo query handler<br/>unit = ETS(self) or ETS($callers)<br/>copy small fields, phash2(params)"]
+  end
+  S -- "send (shed if over cap)" --> C
+  Q -- "send (shed if over cap)" --> C
+  C["Collector GenServer<br/>ring of 200 units<br/>1,000 queries per unit<br/>drop counters"]
+```
+
+- Attribution is decided in the querying process at query time (one ETS lookup
+  for `self()`, then for each pid in `$callers`), so it does not depend on
+  message order between different senders. The collector accepts a query for a
+  unit it has not seen yet and fills the unit in when its start arrives.
+- Handlers send only small terms: SQL (length-capped), repo, source, row
+  count, times, a hash of params (for FR13 duplicates; params themselves are
+  not kept, NFR5), the unit key, and the raw stacktrace (at most
+  `backtrace_depth` frames). Call-site resolution runs in the collector (NFR3).
+- Load shedding (NFR2): a `:counters` slot counts in-flight messages; a handler
+  drops and counts instead of sending when it exceeds the cap. No
+  `Process.info(collector, :message_queue_len)` from host processes.
+- Every handler body is wrapped so that it cannot raise into `:telemetry`
+  (FR3).
+
+## 5. Risks found during research (spec changes proposed)
+
+1. **Stack depth vs FR8.** The stacktrace holds at most 8 frames by default.
+   If Ecto's own frames plus the app's wrappers exceed that, no app frame is
+   present. Step 1 measures how many frames are left on each supported Ecto
+   version for a direct `Repo.all`, a `Repo.preload` and a call through two
+   helper layers. Proposed spec addition to FR8: when no app frame is in the
+   stacktrace, show "call site beyond stack depth" and document
+   `:erlang.system_flag(:backtrace_depth, N)`.
+2. **LiveView floor.** LiveComponent `update` and LiveView `render` are not
+   instrumented in 0.20.0 or 0.20.1. Proposed NFR4 wording: "LiveView 0.20.2+
+   and 1.x".
+3. **Queries during `render`.** Function components or helpers that call the
+   repo from templates run inside `[:phoenix, :live_view, :render]`, a span not
+   listed in FR6. They land in "Other" today. Proposed FR6 addition: treat
+   LiveView `render` as a unit of work.
