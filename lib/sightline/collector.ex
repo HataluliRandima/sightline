@@ -60,8 +60,15 @@ defmodule Sightline.Collector do
     Shedder.reset_in_flight()
     # large bursts stay off the process heap (NFR2)
     Process.flag(:message_queue_data, :off_heap)
-    config = Sightline.Config.build()
-    {:ok, configure_state(%__MODULE__{}, config, config.otp_apps || [])}
+    # after a crash, come back with the configuration of the last attach/1
+    {config, otp_apps} =
+      :persistent_term.get({Sightline, :attach_config}, nil) ||
+        (
+          config = Sightline.Config.build()
+          {config, config.otp_apps || []}
+        )
+
+    {:ok, configure_state(%__MODULE__{}, config, otp_apps)}
   end
 
   @impl true

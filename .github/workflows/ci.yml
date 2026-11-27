@@ -121,6 +121,37 @@ jobs:
       - run: mix deps.get
       - run: mix test --warnings-as-errors
 
+  # FR9: memory stays flat under load. CI runs a 60-second version; the
+  # 30-minute run is done locally and its output committed under bench/results.
+  soak:
+    name: soak (60 s)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MIX_ENV: test
+      SIGHTLINE_SOAK_SECONDS: "60"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - name: Cache deps and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-soak-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            mix-soak-${{ runner.os }}-
+
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get
+      - run: mix test --only soak
+
   quality:
     name: format, docs, package
     runs-on: ubuntu-24.04

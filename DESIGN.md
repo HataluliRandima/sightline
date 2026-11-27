@@ -143,19 +143,71 @@ flowchart LR
 - Every handler body is wrapped so that it cannot raise into `:telemetry`
   (FR3).
 
-## 5. Risks found during research (spec changes proposed)
+## 5. Spec decisions and measured findings
 
-1. **Stack depth vs FR8.** The stacktrace holds at most 8 frames by default.
-   If Ecto's own frames plus the app's wrappers exceed that, no app frame is
-   present. Step 1 measures how many frames are left on each supported Ecto
-   version for a direct `Repo.all`, a `Repo.preload` and a call through two
-   helper layers. Proposed spec addition to FR8: when no app frame is in the
-   stacktrace, show "call site beyond stack depth" and document
-   `:erlang.system_flag(:backtrace_depth, N)`.
-2. **LiveView floor.** LiveComponent `update` and LiveView `render` are not
-   instrumented in 0.20.0 or 0.20.1. Proposed NFR4 wording: "LiveView 0.20.2+
-   and 1.x".
-3. **Queries during `render`.** Function components or helpers that call the
-   repo from templates run inside `[:phoenix, :live_view, :render]`, a span not
-   listed in FR6. They land in "Other" today. Proposed FR6 addition: treat
-   LiveView `render` as a unit of work.
+Decided with the spec owner on 2026-11-27 and laid as suggestions in the
+canonical doc:
+
+- **NFR4:** LiveView floor raised to 0.20.2. 0.20.0 and 0.20.1 instrument
+  neither LiveComponent `update` nor LiveView `render`.
+- **FR6:** LiveView `render` is a unit of work. Function components or helpers
+  that query from templates run inside it (fixture scenario P7).
+
+Measured in step 1. Every item below has a test in
+`test/sightline/call_site_test.exs` or `test/fixture_test.exs`.
+
+1. **Stack depth.** Ecto's stacktrace comes from
+   `process_info(self(), :current_stacktrace)` and is cut at the VM's
+   `backtrace_depth`, 8 by default in dev. Ecto uses the top 2 frames
+   (`tuplet/2` and the generated `MyApp.Repo` function). So at depth 8 the app
+   frame survives **up to 5 non-app frames** between the app's code and the
+   repo call. That is the same on every local matrix cell: Elixir
+   1.15/OTP 26 with LiveView 0.20 and Ecto SQL 3.10, Elixir 1.17/OTP 27 with
+   LiveView 1.0 and 1.1, and Elixir 1.20/OTP 29 with LiveView 1.2. A direct
+   repo call, a `Repo.preload` and a parallel preload need 0. Wrapper-heavy
+   setups (data loaders, repo wrapper modules in deps) can exceed 5; the query
+   then reports `:no_app_frame`. ExUnit raises `backtrace_depth` to 20 for
+   tests, so the probe sets 8 explicitly.
+2. **Tail calls.** When the repo call is the last expression of a function,
+   the BEAM replaces that function's frame. The reported call site is then the
+   caller's line. For `def list_posts, do: Repo.all(Post)` that is the line
+   that calls `list_posts/0`. The finding still points at a real line of the
+   app, but not always the line containing `Repo`.
+3. **Tasks.** A `Task.async(fn -> Repo.aggregate(...) end)` makes the query as
+   the function's tail call, so the Task's stack has no app frame at all
+   (fixture P5). Sightline then names the Task's function from its
+   `$initial_call` (module and `-handle_event/3-fun-0-`-style name), without a
+   line. That fallback applies only to child processes. A LiveView sets its own
+   `$initial_call` to `mount/3`, which would be a wrong call site.
+4. **Recursion.** The BEAM collapses consecutive frames with the same return
+   address, so a recursive chain counts as one frame. This only mattered for
+   the probe's design.
+
+5. **Memory (FR9).** In a 30-minute soak (about 997,000 driven actions, 1.4
+   million units dropped at the cap), Sightline's processes and table peaked
+   at 4.9 MB in every quarter, with 0 shed messages and 0 handler failures. The
+   VM's total grew at the same rate with Sightline detached, so that growth is
+   test scaffolding. Raw output and the baseline comparison are in
+   [bench/results](bench/results/README.md).
+
+Proposed FR8 wording, for the owner to decide: "With the repo's
+`stacktrace: true`, each query shows the innermost frame in the app's own
+modules as file, line and function. A repo call in tail position is reported
+at its caller's line. When the stacktrace holds no app frame, the query names
+the child process's function without a line, or says no app frame was found."
+Raising `backtrace_depth` by default is not needed for the fixture's patterns.
+`skip_modules` lets apps mark their own wrapper modules.
+
+## 6. Known limitations (step 1)
+
+- **Pipeline exceptions.** If a router pipeline plug raises, Phoenix emits
+  neither `:stop` nor `:exception` for `router_dispatch`. The request frame then
+  stays on that connection process's unit stack, and the next request in the
+  same keep-alive connection nests under it. Step 5's plug will own the request
+  unit with `try/after`.
+- **Ownership not inherited through `$callers`.** Work handed to processes that
+  don't carry `$callers` (GenServer casts, PubSub) lands in a `:background`
+  unit, as the spec's risk table expects.
+- **Units outlived by children.** A unit that has already been dropped (FR9)
+  drops the late queries of its children too. They are counted as
+  `orphan_queries`.

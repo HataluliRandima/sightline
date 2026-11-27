@@ -20,7 +20,12 @@ defmodule Fixture.Case do
 
     owners =
       for repo <- [Fixture.Repo, Fixture.RepoNoStack],
-          do: Sandbox.start_owner!(repo, shared: true)
+          do:
+            Sandbox.start_owner!(repo,
+              shared: true,
+              # the sandbox reclaims a connection after 120 s by default
+              ownership_timeout: Map.get(tags, :ownership_timeout, 120_000)
+            )
 
     on_exit(fn -> Enum.each(owners, &Sandbox.stop_owner/1) end)
     {:ok, conn: Phoenix.ConnTest.build_conn()}

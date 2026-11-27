@@ -11,16 +11,18 @@ defmodule Sightline.Capture do
 
   def attach(opts) do
     config = Config.build(opts)
-    otp_apps = config.otp_apps || Enum.flat_map(config.repos, &app_of/1)
-    :ok = Collector.configure(config, Enum.uniq(otp_apps))
+    detach()
+    otp_apps = Enum.uniq(config.otp_apps || Enum.flat_map(config.repos, &app_of/1))
+    # kept for a collector that restarts; attach/1 is rare, so the global GC
+    # a persistent_term update triggers is acceptable
+    :persistent_term.put({Sightline, :attach_config}, {config, otp_apps})
+    :ok = Collector.configure(config, otp_apps)
 
     handler_config = %{
       max_in_flight: config.max_in_flight,
       max_sql_bytes: config.max_sql_bytes,
       derive_otp_apps?: config.otp_apps == nil
     }
-
-    detach()
 
     :ok =
       :telemetry.attach_many(
@@ -44,6 +46,7 @@ defmodule Sightline.Capture do
 
   def detach do
     for %{id: id} <- :telemetry.list_handlers([]), sightline_id?(id), do: :telemetry.detach(id)
+    _ = :persistent_term.erase({Sightline, :attach_config})
     :ok
   end
 
