@@ -260,6 +260,7 @@ defmodule Sightline.Collector do
       unit = %Unit{
         id: id,
         kind: :other,
+        status: :ok,
         pid: pid,
         view: view,
         socket_id: socket_id,
@@ -332,8 +333,13 @@ defmodule Sightline.Collector do
     do: count - dropped <= max
 
   defp build_query(state, raw, total_us) do
+    # The initial call names the code a child process (a Task) was started
+    # with. In the unit's own process it does not: a LiveView sets it to its
+    # mount/3, a request process to the web server's handler.
+    initial_call = if raw.via == :self, do: nil, else: raw.initial_call
+
     {call_site, status, ctx} =
-      CallSite.resolve(raw.stacktrace, raw.initial_call, raw.repo, state.call_site_ctx)
+      CallSite.resolve(raw.stacktrace, initial_call, raw.repo, state.call_site_ctx)
 
     query = %Query{
       seq: state.seq,

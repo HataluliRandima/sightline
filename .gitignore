@@ -32,3 +32,4 @@ sightline-*.tar
 *.db
 *.db-shm
 *.db-wal
+/_build_soak/

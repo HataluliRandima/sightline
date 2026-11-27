@@ -51,11 +51,14 @@ end
 
 defmodule Fixture.Helpers do
   @moduledoc false
-  # FR8: a query behind two app-level helpers; the call site is the innermost
-  # app frame, the line that calls the repo.
+  # FR8: a query behind two app-level helpers. `inner/0` calls the repo in
+  # tail position, so the BEAM replaces its frame: the innermost app frame on
+  # the stack is `middle/0`'s line (HELPERS_CALLER), not HELPERS. This is how
+  # every `def list_x, do: Repo.all(...)` context function behaves.
   alias Fixture.{Post, Repo}
 
   def outer, do: {:outer, middle()}
+  # sightline:HELPERS_CALLER
   defp middle, do: {:middle, inner()}
   # sightline:HELPERS
   defp inner, do: Repo.all(Post)
@@ -65,11 +68,18 @@ defmodule Fixture.LibChain do
   @moduledoc false
   # FR8 depth probe: `n` frames that the call-site resolver is told to treat
   # as library code (not the app's own modules) between the app's call and
-  # the repo. The non-tail recursion keeps every frame on the stack.
+  # the repo. Each level is a distinct function called in non-tail position:
+  # plain recursion would not do, because the BEAM collapses consecutive
+  # frames with the same return address into one.
   alias Fixture.{Post, Repo}
 
-  def call(0), do: Repo.all(Post)
-  def call(n) when n > 0, do: {:lib, call(n - 1)}
+  def call(n) when n in 0..12, do: apply(__MODULE__, :"level_#{n}", [])
+
+  def level_0, do: Repo.all(Post)
+
+  for i <- 1..12 do
+    def unquote(:"level_#{i}")(), do: {:lib, unquote(:"level_#{i - 1}")()}
+  end
 end
 
 defmodule Fixture.PostsLive do
@@ -196,6 +206,7 @@ defmodule Fixture.PostsLive do
 
   def handle_event("lib_chain", %{"n" => n}, socket) do
     n = if is_binary(n), do: String.to_integer(n), else: n
+    # sightline:LIB_CHAIN
     {:noreply, assign(socket, result: Fixture.LibChain.call(n))}
   end
 

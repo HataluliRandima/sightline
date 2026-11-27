@@ -10,9 +10,10 @@ defmodule Sightline.Query do
   `call_site_status` says how it was found:
 
     * `:ok` - from the repo's stacktrace
-    * `:initial_call` - no app frame in the stacktrace; module and function
-      come from the process's initial call (for example a `Task` whose
-      function made the query as a tail call), without file or line
+    * `:initial_call` - no app frame in the stacktrace of a child process;
+      module and function come from the process's initial call (for example
+      a `Task` whose function made the query as a tail call), without file
+      or line
     * `:no_app_frame` - the stacktrace holds no frame in the app's modules
     * `:disabled` - the repo does not have `stacktrace: true`
 

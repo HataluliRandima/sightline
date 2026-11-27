@@ -38,7 +38,10 @@ defmodule Fixture.DB do
     File.mkdir_p!(dir)
     # few connections and a busy timeout: concurrent connects otherwise race
     # on SQLite's journal-mode pragma ("database is locked")
-    [database: Path.join(dir, "fixture.db"), pool_size: 4, busy_timeout: 5_000]
+    # one file per build root, so concurrent runs (scripts/matrix.sh) never
+    # share or delete each other's database
+    file = "fixture_#{:erlang.phash2(Mix.Project.build_path())}.db"
+    [database: Path.join(dir, file), pool_size: 4, busy_timeout: 5_000]
   end
 
   defp connection_config(:postgres) do
