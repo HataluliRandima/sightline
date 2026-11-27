@@ -3,6 +3,55 @@ defmodule Sightline do
   Dev-only Phoenix toolbar that shows the Ecto queries behind every LiveView
   event and flags N+1 queries with the line to fix.
 
-  See the [README](readme.html) and [DESIGN.md](design.html).
+  This version contains the capture engine (FR5–FR9): every Ecto query is
+  recorded and attached to the unit of work that caused it. See
+  `Sightline.Unit` and `Sightline.Query` for what is recorded, and
+  `Sightline.Config` for the options.
+
+      Sightline.attach(repos: [MyApp.Repo])
+      # ... use the app ...
+      Sightline.units()
+
+  Turn on `stacktrace: true` in the repo's config to get call sites (FR8).
   """
+
+  alias Sightline.{Capture, Collector}
+
+  @doc """
+  Attaches the telemetry handlers. See `Sightline.Config` for `opts`.
+  Calling it again replaces the previous attachment and configuration.
+  """
+  @spec attach(keyword()) :: :ok
+  defdelegate attach(opts \\ []), to: Capture
+
+  @doc "Detaches every Sightline telemetry handler."
+  @spec detach() :: :ok
+  defdelegate detach(), to: Capture
+
+  @doc "Whether the handlers are attached."
+  @spec attached?() :: boolean()
+  defdelegate attached?(), to: Capture
+
+  @doc "The kept units of work, newest first, each with its queries in order."
+  @spec units() :: [Sightline.Unit.t()]
+  defdelegate units(), to: Collector
+
+  @doc "One unit of work by id, or `nil` once it has been dropped."
+  @spec unit(term()) :: Sightline.Unit.t() | nil
+  defdelegate unit(id), to: Collector
+
+  @doc """
+  Counters: kept units, dropped units and queries (FR9), shed messages
+  (NFR2), handler failures (FR3).
+  """
+  @spec stats() :: map()
+  defdelegate stats(), to: Collector
+
+  @doc """
+  Forgets every captured unit and resets the drop and shed counters. The
+  handler failure count is kept: it describes Sightline's health, not the
+  captured data.
+  """
+  @spec reset() :: :ok
+  defdelegate reset(), to: Collector
 end

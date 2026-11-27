@@ -23,6 +23,7 @@ defmodule Sightline.Collector do
   defstruct units: %{},
             order: :queue.new(),
             config: nil,
+            otp_apps: [],
             call_site_ctx: nil,
             monitors: %{},
             background: %{},
@@ -38,6 +39,9 @@ defmodule Sightline.Collector do
 
   @doc "Applies a `Sightline.Config` map; `otp_apps` is the resolved list."
   def configure(config, otp_apps), do: GenServer.call(__MODULE__, {:configure, config, otp_apps})
+
+  @doc "Adds applications whose modules count as the app's own (FR8)."
+  def add_otp_apps(apps), do: GenServer.cast(__MODULE__, {:add_otp_apps, apps})
 
   @doc "Units of work, newest first."
   def units, do: GenServer.call(__MODULE__, :units)
@@ -103,9 +107,8 @@ defmodule Sightline.Collector do
   end
 
   def handle_call(:reset, _from, state) do
-    counters = Tables.counters()
-    :counters.put(counters, Tables.shed_slot(), 0)
-    :counters.put(counters, Tables.failures_slot(), 0)
+    # handler failures are a health signal and survive a reset
+    :counters.put(Tables.counters(), Tables.shed_slot(), 0)
 
     {:reply, :ok,
      %{
@@ -117,6 +120,11 @@ defmodule Sightline.Collector do
          dropped_queries: 0,
          orphan_queries: 0
      }}
+  end
+
+  @impl true
+  def handle_cast({:add_otp_apps, apps}, state) do
+    {:noreply, configure_state(state, state.config, Enum.uniq(state.otp_apps ++ apps))}
   end
 
   @impl true
@@ -171,7 +179,12 @@ defmodule Sightline.Collector do
   ## Units
 
   defp configure_state(state, config, otp_apps) do
-    %{state | config: config, call_site_ctx: CallSite.new_ctx(otp_apps, config.skip_modules)}
+    %{
+      state
+      | config: config,
+        otp_apps: otp_apps,
+        call_site_ctx: CallSite.new_ctx(otp_apps, config.skip_modules)
+    }
   end
 
   defp monitor(state, pid) when is_pid(pid) do

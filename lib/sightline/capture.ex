@@ -1,0 +1,95 @@
+defmodule Sightline.Capture do
+  @moduledoc false
+  # Attaches and detaches Sightline's telemetry handlers. Every handler id is
+  # a tuple starting with Sightline, so detach/0 finds them all.
+
+  alias Sightline.{Collector, Config}
+  alias Sightline.Capture.Handlers
+
+  @spans_id {Sightline, :spans}
+  @repo_init_id {Sightline, :repo_init}
+
+  def attach(opts) do
+    config = Config.build(opts)
+    otp_apps = config.otp_apps || Enum.flat_map(config.repos, &app_of/1)
+    :ok = Collector.configure(config, Enum.uniq(otp_apps))
+
+    handler_config = %{
+      max_in_flight: config.max_in_flight,
+      max_sql_bytes: config.max_sql_bytes,
+      derive_otp_apps?: config.otp_apps == nil
+    }
+
+    detach()
+
+    :ok =
+      :telemetry.attach_many(
+        @spans_id,
+        Handlers.span_events(),
+        &Handlers.handle_span/4,
+        handler_config
+      )
+
+    :ok =
+      :telemetry.attach(
+        @repo_init_id,
+        [:ecto, :repo, :init],
+        &Handlers.handle_repo_init/4,
+        handler_config
+      )
+
+    for repo <- config.repos, do: attach_repo_prefix(repo_prefix(repo), handler_config)
+    :ok
+  end
+
+  def detach do
+    for %{id: id} <- :telemetry.list_handlers([]), sightline_id?(id), do: :telemetry.detach(id)
+    :ok
+  end
+
+  def attached? do
+    Enum.any?(:telemetry.list_handlers([]), &(&1.id == @spans_id))
+  end
+
+  @doc false
+  def attach_repo_prefix(prefix, handler_config) do
+    case :telemetry.attach(
+           {Sightline, :query, prefix},
+           prefix ++ [:query],
+           &Handlers.handle_query/4,
+           handler_config
+         ) do
+      :ok -> :ok
+      {:error, :already_exists} -> :ok
+    end
+  end
+
+  @doc false
+  # A repo started after attach/1: when otp_apps was not configured, its
+  # application joins the app's own modules for call sites (FR8).
+  def repo_started(repo) when is_atom(repo) do
+    case Enum.find(:telemetry.list_handlers([]), &(&1.id == @spans_id)) do
+      %{config: %{derive_otp_apps?: true}} -> Collector.add_otp_apps(app_of(repo))
+      _ -> :ok
+    end
+  end
+
+  def repo_started(_repo), do: :ok
+
+  defp repo_prefix(repo) do
+    case repo.config()[:telemetry_prefix] do
+      prefix when is_list(prefix) -> prefix
+      _ -> repo |> Module.split() |> Enum.map(&(&1 |> Macro.underscore() |> String.to_atom()))
+    end
+  end
+
+  defp app_of(module) do
+    case :application.get_application(module) do
+      {:ok, app} -> [app]
+      :undefined -> []
+    end
+  end
+
+  defp sightline_id?(id) when is_tuple(id) and tuple_size(id) >= 2, do: elem(id, 0) == Sightline
+  defp sightline_id?(_), do: false
+end
