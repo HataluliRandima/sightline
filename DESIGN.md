@@ -287,7 +287,85 @@ first reaches the threshold. The index is rebuilt at most every 5 seconds, so
 it follows code reloads. Modules that only look like schemas, and raise when
 asked, are skipped.
 
-## 7. Known limitations
+## 7. Terminal warnings and test assertions (step 3)
+
+### Terminal warnings (FR25)
+
+The collector logs each finding as one `warning` line. The line names the
+count, table, call site, unit of work and fix:
+
+```
+[warning] Sightline: N+1 query: 10 queries on "authors" from lib/my_app_web/live/post_live.ex:42 (MyAppWeb.PostLive.handle_event/3) in MyAppWeb.PostLive handle_event "load_authors". Fix: consider preloading
+```
+
+- **When a unit logs.** A unit with a span (request, LiveView or
+  LiveComponent callback) logs when the span stops. Its findings are final
+  then, so the line carries the full count. An "outside callbacks" or
+  background unit has no end, so it logs once its queries have been quiet for
+  250 ms.
+- **Once per unit (FR25).** Each unit remembers the findings it has logged,
+  and a finding is never logged twice for the same unit. Queries that reach
+  the unit later, such as children finishing after the callback returned, can
+  add new findings but do not repeat old ones.
+- **Turning it off.** `log_findings: false` turns logging off. Sightline's own
+  test suite does this, and its FR25 tests turn it back on.
+
+### Test assertions (FR23)
+
+`Sightline.Assertions.assert_max_queries/3` and `refute_n_plus_one/2` use a
+separate, test-only capture (`lib/sightline/recorder.ex`), not the collector.
+
+```mermaid
+sequenceDiagram
+  participant T as test process
+  participant R as Recorder (GenServer)
+  participant H as handlers (in LiveView, Task, ... processes)
+  T->>R: start: register {test pid, ETS table}; attach handlers if first
+  T->>T: fun.() (live/2, render_click/2, ...)
+  H->>H: query: is self() or a $callers entry a registered test? write raw query to its table
+  T->>R: stop: unregister; detach handlers if last
+  T->>T: build queries, analyse per unit, pass or raise
+```
+
+- **FR2 in tests.** Handlers are attached only while at least one assertion
+  runs. The recorder counts the active recordings and monitors each test
+  process, so a test that dies mid-assertion still detaches them. Its handler
+  ids are separate from the dev capture's, so `Sightline.detach/0` never
+  removes them.
+- **Isolation under `async: true`.** A query is recorded for a test only when
+  its process, or a process in its `$callers` chain, is that test. Measured on
+  every matrix cell: `live/2` starts the LiveView with the test in
+  `$callers`, and Tasks add the LiveView in front of it. The dead render runs
+  in the test process itself.
+  - The test proves this with two async modules asserting exact counts at the
+    same time, and with a sandbox-allowed process that queries during an
+    assertion without being counted.
+  - Breaking the filter on purpose makes those tests fail, with 39 and 242
+    queries counted against limits of 1 and 12.
+- **Units of work, as in dev.** The recorder tracks spans the way the dev
+  capture does: a per-process stack in the process dictionary, with the
+  current unit written into the recording's table. A child finds its parent's
+  unit through `$callers`. N+1s are therefore judged per unit (FR11): one
+  query in each of three `render_click/2` calls is not an N+1.
+  - Queries the test process runs directly, or through children outside any
+    callback, form one "test" unit.
+  - A LiveView that mounted before the assertion began is recognised by its
+    `$initial_call` (`{View, :mount, 3}`), so its `handle_info` queries form
+    its "outside callbacks" unit.
+- **What `assert_max_queries` counts.** Reads and writes, but not transaction
+  statements (`begin`, `commit`, savepoints). The sandbox turns transactions
+  into savepoints, so counting those statements would make limits depend on
+  the test setup.
+- **Failure messages (FR23).**
+  - `assert_max_queries`: every query in order, grouped by unit of work, with
+    its SQL and call site. The list stops after 50 queries and says how many
+    more there were.
+  - `refute_n_plus_one`: each N+1 as its FR25 line plus its SQL.
+- **Defaults.** The repos watched are every repo running under a name
+  (`Ecto.Repo.all_running/0`, since Ecto 3.6.2). The app's own modules are
+  the applications of the repos that ran queries. Both can be set as options.
+
+## 8. Known limitations
 
 - **Pipeline exceptions.** If a router pipeline plug raises, Phoenix emits
   neither `:stop` nor `:exception` for `router_dispatch`. The request frame then
@@ -307,3 +385,16 @@ asked, are skipped.
   the unit read none or several of their tables first, the hint is
   "consider preloading". Five of the nine planted N+1s in the fixture get
   this hint (P2, P3, P4, P7, P9).
+- **Assertions count only the test's `$callers` chain.** A process started
+  another way, such as a GenServer from `setup` that was allowed into the
+  sandbox, is not counted. A Task started by a LiveView that mounted before
+  the assertion began, from a callback the assertion did not see, lands in
+  the test's own unit.
+- **A warning can be lost under load.** A span unit logs when its stop
+  message arrives. If the collector sheds that message (NFR2), the unit is
+  not logged.
+- **Stale stack entries in other tests' processes.** The assertion handlers
+  can be detached between the start and stop of a span in a process that
+  belongs to a test without an assertion running. That leaves an entry on
+  its stack, which is popped by matching only, so it never misattributes a
+  recorded query.

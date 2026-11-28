@@ -3,10 +3,12 @@ defmodule Sightline do
   Dev-only Phoenix toolbar that shows the Ecto queries behind every LiveView
   event and flags N+1 queries with the line to fix.
 
-  This version contains the capture engine (FR5–FR9) and the analysis
-  (FR11–FR13). Every Ecto query is recorded and attached to the unit of work
-  that caused it, and each unit lists its N+1 and duplicate queries, with a
-  suggested fix for each N+1. See `Sightline.Unit`, `Sightline.Query` and
+  This version contains the capture engine (FR5–FR9), the analysis
+  (FR11–FR13), terminal warnings (FR25) and the test assertions (FR23, see
+  `Sightline.Assertions`). Every Ecto query is recorded and attached to the
+  unit of work that caused it, and each unit lists its N+1 and duplicate
+  queries, with a suggested fix for each N+1. Each finding is also logged as
+  one warning line. See `Sightline.Unit`, `Sightline.Query` and
   `Sightline.Finding` for what is recorded, and `Sightline.Config` for the
   options.
 

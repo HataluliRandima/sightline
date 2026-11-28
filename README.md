@@ -6,12 +6,40 @@ Sightline is a dev-only Phoenix toolbar that shows the Ecto queries behind every
 LiveView event and flags N+1 queries with the exact line to fix, plus ExUnit
 assertions (`assert_max_queries`, `refute_n_plus_one`).
 
-> **Status: pre-release, under construction.** Query capture and attribution
-> work; detection, terminal warnings, assertions and the toolbar are not built
-> yet. Not on Hex yet.
+> **Status: pre-release, under construction.** Query capture, N+1 and
+> duplicate detection, terminal warnings and the test assertions work. The
+> toolbar and one-line setup are not built yet. Not on Hex yet.
 
 - Product spec: [SPEC.md](SPEC.md) (copy of the canonical spec)
 - Design decisions and evidence: [DESIGN.md](DESIGN.md)
+
+## Test assertions
+
+```elixir
+defmodule MyAppWeb.PostLiveTest do
+  use MyAppWeb.ConnCase, async: true
+  import Sightline.Assertions
+
+  test "the post list runs no N+1", %{conn: conn} do
+    {:ok, view, _html} = refute_n_plus_one(fn -> live(conn, ~p"/posts") end)
+    assert_max_queries(2, fn -> render_click(view, "load_more") end)
+  end
+end
+```
+
+Only the calling test's queries are counted, also with `async: true`. A
+failure lists the queries with their call sites:
+
+```
+Expected no N+1 queries, found 1:
+
+N+1 query: 10 queries on "comments" from lib/my_app_web/live/post_live.ex:14 (MyAppWeb.PostLive.mount/3) in MyAppWeb.PostLive mount. Fix: preload(:comments) on MyApp.Blog.Post
+  SELECT c0."id", c0."body", c0."post_id" FROM "comments" AS c0 WHERE (c0."post_id" = $1) ORDER BY c0."post_id"
+```
+
+Set `stacktrace: true` in the repo's config to get call sites. The
+assertions need Sightline in the test environment too:
+`{:sightline, "~> 0.1", only: [:dev, :test]}`.
 
 ## Development
 
