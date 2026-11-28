@@ -21,6 +21,8 @@ defmodule Sightline.Config do
     * `:n_plus_one_threshold` - runs of the same read query from the same
       call site in one unit of work that make an N+1 (FR11). Default 3;
       at least 2.
+    * `:log_findings` - log each N+1 and duplicate query to the terminal, once
+      per unit of work (FR25). Default `true`.
     * `:background_idle_ms` - queries from processes outside any request or
       LiveView are grouped per process; a new group starts after this much
       idle time. Default 1,000.
@@ -35,7 +37,8 @@ defmodule Sightline.Config do
     otp_apps: nil,
     skip_modules: [],
     background_idle_ms: 1_000,
-    n_plus_one_threshold: 3
+    n_plus_one_threshold: 3,
+    log_findings: true
   ]
 
   @type t :: %{
@@ -47,7 +50,8 @@ defmodule Sightline.Config do
           otp_apps: [atom()] | nil,
           skip_modules: [module()],
           background_idle_ms: non_neg_integer(),
-          n_plus_one_threshold: pos_integer()
+          n_plus_one_threshold: pos_integer(),
+          log_findings: boolean()
         }
 
   @doc "Merges `opts` over the application environment and the defaults."
@@ -74,6 +78,10 @@ defmodule Sightline.Config do
     unless is_integer(threshold) and threshold >= 2 do
       raise ArgumentError,
             ":n_plus_one_threshold must be an integer of at least 2, got: #{inspect(threshold)}"
+    end
+
+    unless is_boolean(config.log_findings) do
+      raise ArgumentError, ":log_findings must be a boolean, got: #{inspect(config.log_findings)}"
     end
 
     config

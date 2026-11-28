@@ -29,6 +29,9 @@ defmodule Sightline.Capture.Handlers do
 
   def spans, do: @spans
 
+  @doc false
+  def span_kind(prefix), do: Map.fetch!(@kinds, prefix)
+
   def span_events do
     for {prefix, _kind} <- @spans, suffix <- [:start, :stop, :exception], do: prefix ++ [suffix]
   end
@@ -54,7 +57,7 @@ defmodule Sightline.Capture.Handlers do
 
     attrs =
       metadata
-      |> unit_attrs(kind)
+      |> span_attrs(kind)
       |> Map.merge(%{kind: kind, parent_id: parent, started_at: started_at(measurements)})
 
     Shedder.notify({:sightline, :start, id, self(), attrs}, config.max_in_flight)
@@ -76,8 +79,9 @@ defmodule Sightline.Capture.Handlers do
 
   defp started_at(_), do: System.system_time(:microsecond)
 
+  @doc false
   # Small, copied fields only: never the conn, the socket or its assigns.
-  defp unit_attrs(%{conn: conn} = metadata, :request) do
+  def span_attrs(%{conn: conn} = metadata, :request) do
     %{
       method: Map.get(conn, :method),
       path: Map.get(conn, :request_path),
@@ -87,7 +91,7 @@ defmodule Sightline.Capture.Handlers do
     }
   end
 
-  defp unit_attrs(%{socket: socket} = metadata, kind) do
+  def span_attrs(%{socket: socket} = metadata, kind) do
     attrs = %{
       view: Map.get(socket, :view),
       socket_id: Map.get(socket, :id),
@@ -105,7 +109,7 @@ defmodule Sightline.Capture.Handlers do
     end
   end
 
-  defp unit_attrs(_metadata, _kind), do: %{}
+  def span_attrs(_metadata, _kind), do: %{}
 
   defp action(action) when is_atom(action), do: action
   defp action(_), do: nil
@@ -128,33 +132,38 @@ defmodule Sightline.Capture.Handlers do
   def handle_query(_event, measurements, metadata, config) do
     safe(:query, fn ->
       {owner, via} = Attribution.owner()
-      {sql, truncated?} = sql(Map.get(metadata, :query), config.max_sql_bytes)
-
-      {result, num_rows} =
-        case Map.get(metadata, :result) do
-          {:ok, %{num_rows: rows}} -> {:ok, rows}
-          {:ok, _} -> {:ok, nil}
-          _ -> {:error, nil}
-        end
-
-      raw = %{
-        sql: sql,
-        sql_truncated?: truncated?,
-        repo: Map.get(metadata, :repo),
-        source: Map.get(metadata, :source),
-        num_rows: num_rows,
-        result: result,
-        times: Map.take(measurements, [:queue_time, :query_time, :decode_time, :total_time]),
-        # FR13 compares parameters by hash; the values are never kept (NFR5)
-        params_hash: :erlang.phash2(Map.get(metadata, :params)),
-        pid: self(),
-        via: via,
-        stacktrace: Map.get(metadata, :stacktrace),
-        initial_call: Process.get(:"$initial_call")
-      }
-
+      raw = raw_query(measurements, metadata, config.max_sql_bytes, via)
       Shedder.notify({:sightline, :query, owner, raw}, config.max_in_flight)
     end)
+  end
+
+  @doc false
+  # The small copy of a query event that leaves the host process (FR5).
+  def raw_query(measurements, metadata, max_sql_bytes, via) do
+    {sql, truncated?} = sql(Map.get(metadata, :query), max_sql_bytes)
+
+    {result, num_rows} =
+      case Map.get(metadata, :result) do
+        {:ok, %{num_rows: rows}} -> {:ok, rows}
+        {:ok, _} -> {:ok, nil}
+        _ -> {:error, nil}
+      end
+
+    %{
+      sql: sql,
+      sql_truncated?: truncated?,
+      repo: Map.get(metadata, :repo),
+      source: Map.get(metadata, :source),
+      num_rows: num_rows,
+      result: result,
+      times: Map.take(measurements, [:queue_time, :query_time, :decode_time, :total_time]),
+      # FR13 compares parameters by hash; the values are never kept (NFR5)
+      params_hash: :erlang.phash2(Map.get(metadata, :params)),
+      pid: self(),
+      via: via,
+      stacktrace: Map.get(metadata, :stacktrace),
+      initial_call: Process.get(:"$initial_call")
+    }
   end
 
   defp sql(sql, max) when is_binary(sql) and byte_size(sql) > max,
@@ -181,7 +190,8 @@ defmodule Sightline.Capture.Handlers do
 
   ## Safety (FR3)
 
-  defp safe(handler, fun) do
+  @doc false
+  def safe(handler, fun) do
     fun.()
     :ok
   catch

@@ -77,4 +77,47 @@ defmodule Sightline.Query do
     call_site_status: :disabled,
     stack_frames: 0
   ]
+
+  @doc false
+  # Builds a query from a handler's raw copy (Sightline.Capture.Handlers),
+  # resolving its call site (FR8). `classified` is `{statement, fingerprint}`
+  # (Sightline.Fingerprint); the collector caches it per SQL string.
+  def build(raw, seq, call_site_ctx, {statement, fingerprint}) do
+    # The initial call names the code a child process (a Task) was started
+    # with. In the unit's own process it does not: a LiveView sets it to its
+    # mount/3, a request process to the web server's handler.
+    initial_call = if raw.via == :self, do: nil, else: raw.initial_call
+
+    {call_site, status, ctx} =
+      Sightline.CallSite.resolve(raw.stacktrace, initial_call, raw.repo, call_site_ctx)
+
+    query = %__MODULE__{
+      seq: seq,
+      sql: raw.sql,
+      sql_truncated?: raw.sql_truncated?,
+      repo: raw.repo,
+      source: raw.source,
+      num_rows: raw.num_rows,
+      result: raw.result,
+      queue_us: to_us(raw.times[:queue_time]),
+      query_us: to_us(raw.times[:query_time]),
+      decode_us: to_us(raw.times[:decode_time]),
+      total_us: to_us(raw.times[:total_time]),
+      params_hash: raw.params_hash,
+      statement: statement,
+      fingerprint: fingerprint,
+      pid: raw.pid,
+      via: raw.via,
+      call_site: call_site,
+      call_site_status: status,
+      stack_frames: if(is_list(raw.stacktrace), do: length(raw.stacktrace), else: 0)
+    }
+
+    {query, ctx}
+  end
+
+  defp to_us(native) when is_integer(native),
+    do: System.convert_time_unit(native, :native, :microsecond)
+
+  defp to_us(_), do: nil
 end

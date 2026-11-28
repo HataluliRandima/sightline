@@ -15,7 +15,9 @@ defmodule Sightline.Analysis do
 
   alias Sightline.{Finding, Hint, Query}
 
-  defstruct groups: %{}, duplicates: %{}, sources: %{}, untracked: 0
+  # `logged`: findings already logged to the terminal, as {type, first_seq}
+  # (FR25, Sightline.Collector)
+  defstruct groups: %{}, duplicates: %{}, sources: %{}, untracked: 0, logged: MapSet.new()
 
   @type t :: %__MODULE__{}
 
@@ -31,11 +33,13 @@ defmodule Sightline.Analysis do
   def analyze(queries, opts \\ []) do
     max_keys = Keyword.get(opts, :max_keys, 10_000)
     threshold = Keyword.get(opts, :n_plus_one_threshold, 3)
-    index = Keyword.get_lazy(opts, :schemas, &Sightline.Schemas.build/0)
+    # a schema index, or a function that builds one when a hint needs it
+    schemas = Keyword.get(opts, :schemas, &Sightline.Schemas.build/0)
+    index = fn -> if is_function(schemas, 0), do: schemas.(), else: schemas end
 
     queries
     |> Enum.reduce(new(), &add(&2, &1, max_keys))
-    |> findings(threshold, &hint(&1, &2, index))
+    |> findings(threshold, &hint(&1, &2, index.()))
   end
 
   @doc "The key of the N+1 group a query belongs to."

@@ -14,6 +14,8 @@ Application.put_env(:sightline, Fixture.Endpoint,
 )
 
 Logger.configure(level: :warning)
+# FR25 warnings are tested on their own; elsewhere they would only be noise
+Application.put_env(:sightline, :log_findings, false)
 Fixture.Seeds.setup!()
 
 {:ok, _} =

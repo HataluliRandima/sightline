@@ -12,6 +12,12 @@ defmodule Sightline.Collector do
   # FR12 hint of an N+1 is worked out once, when its group first reaches the
   # threshold.
   #
+  # FR25: each finding is logged once per unit, as one warning line. A unit
+  # with a span logs when the span stops; an "outside callbacks" or
+  # background unit has no end, so it logs once its queries have been quiet
+  # for a moment. Queries that reach a unit after that (children finishing
+  # late) can add findings; those already logged are not logged again.
+  #
   # Messages (sent through Sightline.Capture.Shedder):
   #
   #   {:sightline, :start, id, pid, attrs}
@@ -23,7 +29,9 @@ defmodule Sightline.Collector do
 
   use GenServer
 
-  alias Sightline.{Analysis, CallSite, Fingerprint, Query, Schemas, Unit}
+  require Logger
+
+  alias Sightline.{Analysis, CallSite, Fingerprint, Format, Query, Schemas, Unit}
   alias Sightline.Capture.{Shedder, Tables}
 
   defstruct units: %{},
@@ -42,7 +50,9 @@ defmodule Sightline.Collector do
             fingerprints: %{},
             # Sightline.Schemas index for FR12 hints, rebuilt when stale
             schemas: nil,
-            schemas_at: nil
+            schemas_at: nil,
+            # unit id => timer of its pending FR25 log
+            log_timers: %{}
 
   ## API
 
@@ -170,13 +180,19 @@ defmodule Sightline.Collector do
       case state.units do
         %{^id => unit} ->
           duration_us = System.convert_time_unit(duration, :native, :microsecond)
+
           put_in(state.units[id], %{unit | status: status, duration_us: duration_us})
+          |> log_now(id)
 
         _ ->
           state
       end
 
     {:noreply, state}
+  end
+
+  def handle_info({:sightline_log, id}, state) do
+    {:noreply, log_now(%{state | log_timers: Map.delete(state.log_timers, id)}, id)}
   end
 
   def handle_info({:sightline, :query, owner, raw}, state) do
@@ -337,6 +353,7 @@ defmodule Sightline.Collector do
 
         if length_ok?(unit, max) do
           put_in(state.units[unit_id], %{unit | queries: [query | unit.queries]})
+          |> log_later(unit)
         else
           state =
             put_in(state.units[unit_id], %{unit | dropped_queries: unit.dropped_queries + 1})
@@ -387,39 +404,8 @@ defmodule Sightline.Collector do
     do: count - dropped <= max
 
   defp build_query(state, raw) do
-    total_us = to_us(raw.times[:total_time])
-    {{statement, fingerprint}, state} = classify(state, raw.sql)
-
-    # The initial call names the code a child process (a Task) was started
-    # with. In the unit's own process it does not: a LiveView sets it to its
-    # mount/3, a request process to the web server's handler.
-    initial_call = if raw.via == :self, do: nil, else: raw.initial_call
-
-    {call_site, status, ctx} =
-      CallSite.resolve(raw.stacktrace, initial_call, raw.repo, state.call_site_ctx)
-
-    query = %Query{
-      seq: state.seq,
-      sql: raw.sql,
-      sql_truncated?: raw.sql_truncated?,
-      repo: raw.repo,
-      source: raw.source,
-      num_rows: raw.num_rows,
-      result: raw.result,
-      queue_us: to_us(raw.times[:queue_time]),
-      query_us: to_us(raw.times[:query_time]),
-      decode_us: to_us(raw.times[:decode_time]),
-      total_us: total_us,
-      params_hash: raw.params_hash,
-      statement: statement,
-      fingerprint: fingerprint,
-      pid: raw.pid,
-      via: raw.via,
-      call_site: call_site,
-      call_site_status: status,
-      stack_frames: if(is_list(raw.stacktrace), do: length(raw.stacktrace), else: 0)
-    }
-
+    {classified, state} = classify(state, raw.sql)
+    {query, ctx} = Query.build(raw, state.seq, state.call_site_ctx, classified)
     {query, %{state | seq: state.seq + 1, call_site_ctx: ctx}}
   end
 
@@ -438,28 +424,56 @@ defmodule Sightline.Collector do
     end
   end
 
-  defp to_us(nil), do: nil
+  defp findings(%Unit{analysis: nil}, _state), do: []
 
-  defp to_us(native) when is_integer(native),
-    do: System.convert_time_unit(native, :native, :microsecond)
-
-  defp to_us(_), do: nil
+  defp findings(%Unit{analysis: acc}, state) do
+    Analysis.findings(acc, state.config.n_plus_one_threshold, fn acc, group ->
+      # a group flagged after the threshold was lowered
+      Analysis.hint(acc, group, state.schemas || Schemas.build())
+    end)
+  end
 
   defp finalize(nil, _state), do: nil
 
   defp finalize(%Unit{} = unit, state) do
-    findings =
-      case unit.analysis do
-        nil ->
-          []
-
-        acc ->
-          Analysis.findings(acc, state.config.n_plus_one_threshold, fn acc, group ->
-            # a group flagged after the threshold was lowered
-            Analysis.hint(acc, group, state.schemas || Schemas.build())
-          end)
-      end
-
+    findings = findings(unit, state)
     %{unit | queries: Enum.reverse(unit.queries), findings: findings, analysis: nil}
   end
+
+  ## Terminal warnings (FR25)
+
+  @log_quiet_ms 250
+
+  # a query for a unit whose span is over, or that has none
+  defp log_later(state, %Unit{status: :running}), do: state
+  defp log_later(%{config: %{log_findings: false}} = state, _unit), do: state
+
+  defp log_later(state, %Unit{id: id}) do
+    case state.log_timers do
+      %{^id => timer} -> Process.cancel_timer(timer)
+      _ -> :ok
+    end
+
+    timer = Process.send_after(self(), {:sightline_log, id}, @log_quiet_ms)
+    %{state | log_timers: Map.put(state.log_timers, id, timer)}
+  end
+
+  defp log_now(%{config: %{log_findings: false}} = state, _id), do: state
+
+  defp log_now(state, id) do
+    with %{^id => %Unit{analysis: %Analysis{} = acc} = unit} <- state.units,
+         new when new != [] <-
+           Enum.reject(findings(unit, state), &MapSet.member?(acc.logged, log_key(&1))) do
+      for finding <- new, do: Logger.warning("Sightline: " <> Format.finding(finding, unit))
+      logged = Enum.reduce(new, acc.logged, &MapSet.put(&2, log_key(&1)))
+      put_in(state.units[id], %{unit | analysis: %{acc | logged: logged}})
+    else
+      _ -> state
+    end
+  rescue
+    # a warning is never worth the collector
+    _ -> state
+  end
+
+  defp log_key(finding), do: {finding.type, finding.first_seq}
 end
