@@ -256,6 +256,39 @@ const checks = {
     assert.ok(await garbled.evaluate(() => window.liveSocket.isConnected()));
   },
 
+  // FR1: the quick-start app (test/quickstart), set up with the README's two
+  // lines only: the toolbar shows the page and its LiveView's events
+  async quickstart(browser) {
+    const page = await open(browser, "/");
+    // dead mount and connected mount: 1 + 5 queries each, one N+1 each
+    try {
+      await waitInToolbar(page, (root) => root.querySelector("#count").textContent === "12 queries", null, 10_000);
+    } catch (error) {
+      const state = await page.evaluate(() => {
+        const host = document.querySelector("sightline-toolbar");
+        return host ? { bar: host.shadowRoot.querySelector("#bar").textContent,
+          units: host.units && [...host.units.values()].map((u) => [u.kind, u.connected, u.query_count]) } : "no toolbar";
+      });
+      throw new Error("bar never showed 12 queries: " + JSON.stringify(state));
+    }
+    assert.equal(await inToolbar(page, (root) => root.querySelector("#badge").textContent), "2");
+
+    await page.click("#load-authors");
+    await inToolbar(page, (root) => root.querySelector("#bar").click());
+    await waitInToolbar(page, (root) =>
+      [...root.querySelectorAll(".unit")].some((u) => u.textContent.includes('QuickstartWeb.PostsLive handle_event "reload"')));
+    await inToolbar(page, (root) => root.querySelector('.unit[data-kind="handle_event"]').click());
+    await waitInToolbar(page, (root) => root.querySelector(".row.n-plus-one"));
+    const row = await inToolbar(page, (root) => ({
+      count: root.querySelector(".row.n-plus-one .count").textContent,
+      site: root.querySelector(".row.n-plus-one .site").textContent,
+      hint: root.querySelector(".row.n-plus-one .meta").textContent,
+    }));
+    assert.equal(row.count, "× 5");
+    assert.ok(row.site.includes(expect.file + ":"), row.site);
+    assert.ok(row.hint.includes("preload(:comments) on Quickstart.Post"), row.hint);
+  },
+
   // NFR7: everything works from the keyboard
   async keyboard(browser) {
     const page = await open(browser, "/posts");

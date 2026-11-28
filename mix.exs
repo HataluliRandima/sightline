@@ -11,6 +11,12 @@ defmodule Sightline.MixProject do
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
+      # test/quickstart is an app of its own (FR1); test/tmp holds generated files
+      test_ignore_filters: [
+        &String.starts_with?(&1, "test/support"),
+        &String.starts_with?(&1, "test/quickstart"),
+        &String.starts_with?(&1, "test/tmp")
+      ],
       deps: deps(),
       # scripts/matrix.sh keeps one lock file per pinned version combination
       lockfile: System.get_env("SIGHTLINE_LOCKFILE", "mix.lock"),
