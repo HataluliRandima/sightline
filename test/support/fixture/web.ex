@@ -24,6 +24,22 @@ defmodule Fixture.Router do
     get "/plain/posts", Fixture.PostController, :index
   end
 
+  # a router pipeline that raises before the route runs: Phoenix emits no
+  # stop for that request (DESIGN.md section 9)
+  pipeline :boom do
+    # (a pipeline compiles to a function of its own name, so the plug
+    # function needs another one)
+    plug :planted_crash
+  end
+
+  scope "/boom" do
+    pipe_through [:browser, :boom]
+
+    get "/", Fixture.PostController, :index
+  end
+
+  def planted_crash(_conn, _opts), do: raise("planted pipeline crash")
+
   scope "/hostile" do
     pipe_through [:browser, :hostile]
 

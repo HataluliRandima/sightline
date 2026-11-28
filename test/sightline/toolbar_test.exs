@@ -109,6 +109,22 @@ defmodule Sightline.ToolbarTest do
     end
   end
 
+  describe "a request whose router pipeline raised" do
+    test "is closed as failed by the next request on the connection, which stands alone",
+         %{conn: conn} do
+      # ConnTest runs requests in the test process, like one connection
+      catch_error(get(conn, "/boom"))
+      stale = unit!(kind: :request, path: "/boom")
+      assert stale.status == :running
+
+      assert get(build_conn(), "/plain/posts").status == 200
+      next = unit!(kind: :request, path: "/plain/posts", queries: 11)
+      assert next.parent_id == nil
+
+      eventually(fn -> Sightline.unit(stale.id).status == :exception end)
+    end
+  end
+
   describe "FR18: the event stream" do
     test "a new LiveView event reaches the stream within a second, with its summary",
          %{conn: conn} do

@@ -49,6 +49,7 @@ defmodule Sightline.Plug do
 
   def call(conn, _opts) do
     if Sightline.attached?() do
+      close_stale()
       page = 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
       conn
@@ -57,6 +58,24 @@ defmodule Sightline.Plug do
     else
       conn
     end
+  end
+
+  # A new request on a connection whose previous request never ended (its
+  # router pipeline raised, so Phoenix emitted no stop): close those units
+  # as failed, so this request does not nest under them.
+  defp close_stale do
+    max_in_flight =
+      case :persistent_term.get({Sightline, :attach_config}, nil) do
+        {config, _apps} -> config.max_in_flight
+        nil -> 10_000
+      end
+
+    for id <- Sightline.Capture.Attribution.clear_stale() do
+      Sightline.Capture.Shedder.notify({:sightline, :stop, id, 0, :exception}, max_in_flight)
+    end
+  rescue
+    # the request matters more than the toolbar (FR3)
+    _ -> :ok
   end
 
   ## Injection

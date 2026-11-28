@@ -58,6 +58,26 @@ defmodule Sightline.Capture.Attribution do
   defp restore_owner([], nil), do: :ets.delete(Tables.table(), self())
 
   @doc """
+  Empties this process's stack and returns the ids it held, innermost first.
+  Sightline.Plug calls it when a request starts: units still open then were
+  left by an earlier request on the same connection whose span never
+  ended (a router pipeline that raised, DESIGN.md section 9).
+  """
+  def clear_stale do
+    case Process.delete(@stack) do
+      nil ->
+        []
+
+      [] ->
+        []
+
+      stack ->
+        :ets.delete(Tables.table(), self())
+        Enum.map(stack, fn {id, _prefix} -> id end)
+    end
+  end
+
+  @doc """
   The owner of a query run by the current process: its own unit, else the
   unit of the nearest process in `$callers` (Task.async, Ecto's parallel
   preloader, FR7), else this process as a background owner.
