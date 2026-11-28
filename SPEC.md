@@ -1,11 +1,11 @@
 <!--
   A copy of Sightline's product spec, exported from the canonical version
-  (kept privately by the project owner) at revision 32 on 2026-11-28. If they
+  (kept privately by the project owner) at revision 36 on 2026-11-28. If they
   disagree, the canonical version wins: spec changes are made there and
   exported here again.
 -->
 
-> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 32 on 2026-11-28.
+> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 36 on 2026-11-28.
 
 # Sightline: Product Spec
 
@@ -67,7 +67,7 @@ The MVP is 19 of the 26 requirements below; the other 7 are marked Later. Each a
 
 | ID | Requirement | Priority | Acceptance criteria |
 | --- | --- | --- | --- |
-| FR1 | Install as a dev-only dependency with at most two lines of setup | MVP | Adding the dependency, one plug in the endpoint's code-reloading block and one `on_mount` hook shows the toolbar on the next page load. The README quick start covers it in under five minutes. |
+| FR1 | Install as a dev and test dependency with at most two lines of setup | MVP | Adding the dependency, one plug in the endpoint's code-reloading block and one `on_mount` hook shows the toolbar on the next page load. The README quick start covers it in under five minutes. |
 | FR2 | Do nothing outside `dev` | MVP | In `prod`, no telemetry handler is attached and no HTML is injected, and starting it logs one warning. In `test`, only the assertion helpers (FR23) attach handlers, and only while an assertion runs. |
 | FR3 | A toolbar failure never affects the host app | MVP | An exception inside any toolbar handler is caught and logged once, so `:telemetry` does not detach the handler. The request, LiveView event and query complete normally. Fault-injection tests cover this. |
 | FR4 | Turn the toolbar on and off at runtime | Later | A config flag and a keyboard shortcut hide the toolbar and stop capture. The choice survives a page reload. |
