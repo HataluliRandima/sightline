@@ -191,7 +191,8 @@ jobs:
         working-directory: test/browser
       - run: npx playwright install --with-deps chromium
         working-directory: test/browser
-      - run: mix test --only browser
+      # the README quick start, built and booted in dev and prod (FR1, FR2)
+      - run: mix test --only browser --only quickstart
 
   quality:
     name: format, docs, package

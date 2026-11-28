@@ -57,7 +57,7 @@ HTTP requests: Phoenix emits `[:phoenix, :router_dispatch, :start | :stop |
 pipelines and the dispatched plug, which includes the LiveView dead render. It
 does not depend on the app's `Plug.Telemetry` configuration, unlike
 `[:phoenix, :endpoint, ...]`. Queries in endpoint plugs before the router are
-outside it; the step-5 plug can widen the request unit.
+outside it.
 
 **Decision.** Units of work are opened and closed by these spans: request
 (`router_dispatch`), LiveView `mount`, `handle_params`, `handle_event`,
@@ -402,7 +402,8 @@ LiveViews on it.
   the DOM, and when live navigation changes those ids it reconnects with the
   new ones.
 
-FR1 asks for an `on_mount` hook as well. Nothing in steps 1–4 needs one:
+FR1 asks for an `on_mount` hook as well. Nothing in steps 1–5 needs one
+(step 5's quick-start test confirms it, section 9):
 the page and its LiveViews are linked without it. Step 5 should confirm
 this before the hook is added.
 
@@ -485,13 +486,99 @@ excluded by default.
   `test/browser/package-lock.json`. CI installs the browser that matches.
   Locally, `SIGHTLINE_CHROME` can point to an installed Chromium.
 
-## 9. Known limitations
+## 9. Setup, safety and configuration (step 5)
 
-- **Pipeline exceptions.** If a router pipeline plug raises, Phoenix emits
-  neither `:stop` nor `:exception` for `router_dispatch`. The request frame then
-  stays on that connection process's unit stack, and the next request in the
-  same keep-alive connection nests under it. Step 5's plug will own the request
-  unit with `try/after`.
+### Which environment (FR1, FR2)
+
+| Environment | On start | `attach/1` | Assertions | `Sightline.Plug` |
+| --- | --- | --- | --- | --- |
+| dev | attaches (unless `enabled: false`) | allowed | allowed | injects the toolbar |
+| test | nothing | allowed | attach while they run | does nothing until attached |
+| anything else | nothing; logs one warning | refused (`{:error, :not_in_this_environment}`) | refused (raise) | does nothing |
+
+The environment is the app's Mix environment, read at run time (`Mix.env()`
+while Mix runs: `mix phx.server`, `iex -S mix`, `mix test`). A release does
+not include Mix, and counts as prod.
+
+**Found by the quick-start test:** my first version read `Mix.env()` at
+compile time, assuming dependencies are compiled in the app's environment.
+They are compiled into the app's environment's `_build` directory, but Mix
+compiles every dependency with `Mix.env()` set to `:prod` (the `:env` option
+of a dependency, default `:prod`). The dev app built from the README then saw
+`:prod` and showed no toolbar. No unit test could have caught it, because
+Sightline's own suite compiles Sightline as the project, not as a dependency.
+
+### Setup is the dependency and one plug (FR1)
+
+`test/quickstart` is a small Phoenix app (Bandit, SQLite, one LiveView with
+an N+1 in `mount` and another behind a button). `test/sightline/quickstart_test.exs`
+copies it, puts in the dependency and plug lines exactly as README.md's quick
+start has them, and boots it:
+
+- **Dev, with the dependency limited to `only: [:dev, :test]`.** Chromium
+  opens the page and the toolbar shows the page's 12 queries and 2 warnings.
+  A click on the LiveView's button shows its event with "× 5" and
+  "preload(:comments) on Quickstart.Post". The app's own terminal logs the 3
+  N+1 warnings with call sites. No `on_mount` hook is used, so FR1's hook is
+  proposed for removal (spec suggestion `sg_y3y9fg02sq`).
+- **Prod, with the dependency wrongly left in for every environment.** No
+  handler is attached before or after `Sightline.attach([])`, which returns
+  `{:error, :not_in_this_environment}`. The plug sets no page id and answers
+  404 under `/__sightline`. The real page has no toolbar, the assertions
+  raise, and starting logs exactly one warning.
+
+### Failures stay inside Sightline (FR3)
+
+| Where | What happens on an error | Test |
+| --- | --- | --- |
+| span, query and repo-discovery handlers (dev) | caught, counted, logged once per handler; never detached | `fault_injection_test.exs` |
+| assertion handlers (test) | the same, through the same guard | `fault_injection_test.exs`, `assertions_test.exs` |
+| collector, per message | caught, counted, logged once; units kept; in-flight count stays balanced | `fault_injection_test.exs` |
+| collector or tables process lost | handlers drop their work; processes restart; capture resumes | `safety_test.exs`, `fault_injection_test.exs` |
+| page injection, stale-request cleanup | rescued; the page or request goes on untouched | `fault_injection_test.exs`, `toolbar_test.exs` |
+| start-up (`lib/sightline/setup.ex`) | logged; the app starts anyway | `setup_test.exs` |
+| toolbar JavaScript | caught inside the toolbar; the app's LiveSocket keeps working | `browser_test.exs` |
+
+**Found by the fault-injection tests: supervisor intensity.** With
+`Supervisor`'s default restart intensity (3 restarts in 5 s), a few process
+failures close together stopped `Sightline.Supervisor`, and with it the
+`:sightline` application. In the test suite that showed up as cascades of
+dozens of failures. In an app that runs Sightline as a permanent
+application, it would have stopped the app. Sightline's supervisor now allows
+100 restarts in 10 s. Ten full runs in a row passed afterwards.
+
+**Stale requests.** When a router pipeline raises, Phoenix emits no end for
+the request (section 10). `Sightline.Plug` runs at the start of every
+request, in the connection's process. If that process still holds open
+units from an earlier request, it clears them and closes them as
+`:exception`, so the new request does not nest under them. The test checks
+this with a planted pipeline crash, and fails when the cleanup is turned off.
+
+### Ignoring findings (FR26)
+
+- **Rules.**
+  - `call_site:` takes a module, `{module, function}` (any arity, including
+    the anonymous functions written inside it), `"file:line"` or `"file"`.
+    Relative and absolute paths both match.
+  - `table:` takes a table name.
+  - `live_view:` takes the unit's LiveView module.
+- **Effect.** A finding that matches is marked `ignored`. It leaves the
+  badge's warning count, the terminal warnings and `refute_n_plus_one`, and
+  stays in the detail view, marked.
+- **Duplicates.** A duplicate matches when any of its call sites does.
+- **Validation.** Rules are checked when the configuration is built. An
+  unknown rule raises `ArgumentError`. On start that is logged and the app
+  starts anyway (FR3).
+
+## 10. Known limitations
+
+- **Pipeline exceptions without the plug.** If a router pipeline plug raises,
+  Phoenix emits neither `:stop` nor `:exception` for `router_dispatch`, and
+  the request's frame stays on that connection process's stack.
+  `Sightline.Plug` clears it when the next request on the connection starts,
+  and closes the unit as `:exception` (section 9). Without the plug in the
+  endpoint, the next request on the same keep-alive connection nests under
+  the stale one.
 - **Ownership not inherited through `$callers`.** Work handed to processes that
   don't carry `$callers` (GenServer casts, PubSub) lands in a `:background`
   unit, as the spec's risk table expects.

@@ -70,7 +70,11 @@ defmodule Sightline.Config do
           n_plus_one_threshold: pos_integer(),
           log_findings: boolean(),
           enabled: boolean(),
-          ignore: Sightline.Ignore.rules()
+          ignore: [
+            {:call_site, module() | {module(), atom()} | String.t()}
+            | {:table, String.t()}
+            | {:live_view, module()}
+          ]
         }
 
   @doc "Merges `opts` over the application environment and the defaults."

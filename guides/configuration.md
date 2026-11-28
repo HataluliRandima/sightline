@@ -1,0 +1,51 @@
+# Configuration
+
+Everything is optional. Set options in `config/dev.exs` (and
+`config/test.exs` for the assertions):
+
+```elixir
+config :sightline,
+  n_plus_one_threshold: 3,
+  ignore: [table: "audit_logs"]
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `:repos` | every repo, found as it starts | The repos to watch. |
+| `:n_plus_one_threshold` | `3` | Runs of the same query from one line that make an N+1. At least 2. |
+| `:ignore` | `[]` | Findings to leave out of the badge and the terminal. See below. |
+| `:log_findings` | `true` | Log each finding in the terminal. |
+| `:enabled` | `true` | Attach in dev when the app starts. |
+| `:max_units` | `200` | Units of work kept; older ones are dropped and counted. |
+| `:max_queries_per_unit` | `1000` | Queries kept per unit; findings still count every query. |
+| `:skip_modules` | `[]` | Modules that never count as a call site, such as your own wrappers around the repo. |
+| `:otp_apps` | the repos' applications | The applications whose modules count as your code for call sites. |
+
+`Sightline.Config` lists every option.
+
+## Ignoring findings
+
+Some N+1s and duplicates are accepted, for example in a rarely used admin
+page. List them under `:ignore`. An ignored finding leaves the toolbar's
+badge and the terminal warnings, and doesn't fail `refute_n_plus_one`. It
+stays visible, marked as ignored, in the toolbar's detail view.
+
+```elixir
+config :sightline,
+  ignore: [
+    call_site: MyApp.Legacy,                    # every call site in a module
+    call_site: {MyApp.Reports, :build},         # one function, any arity
+    call_site: "lib/my_app/reports.ex:42",      # one line
+    call_site: "lib/my_app/reports.ex",         # one file
+    table: "audit_logs",                        # queries on a table
+    live_view: MyAppWeb.AdminLive               # everything in a LiveView
+  ]
+```
+
+A function rule also covers the anonymous functions written inside it, such
+as the `fn` you pass to `Enum.map/2`.
+
+## Turning it off
+
+Set `enabled: false` to keep Sightline from attaching in dev. To attach later
+with other options, call `Sightline.attach/1`.

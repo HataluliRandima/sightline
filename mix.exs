@@ -97,11 +97,38 @@ defmodule Sightline.MixProject do
     ]
   end
 
+  # NFR8: a quick start, a page per finding type, a known-limitations page
   defp docs do
     [
       main: "readme",
       source_ref: "v#{@version}",
-      extras: ["README.md", "DESIGN.md", "SPEC.md", "CHANGELOG.md"]
+      extras: [
+        "README.md",
+        "guides/quick-start.md",
+        "guides/n-plus-one.md",
+        "guides/duplicate-queries.md",
+        "guides/test-assertions.md",
+        "guides/configuration.md",
+        "guides/known-limitations.md",
+        "CHANGELOG.md",
+        "DESIGN.md",
+        "SPEC.md"
+      ],
+      groups_for_extras: [
+        Guides: [
+          "guides/quick-start.md",
+          "guides/test-assertions.md",
+          "guides/configuration.md",
+          "guides/known-limitations.md"
+        ],
+        Findings: ["guides/n-plus-one.md", "guides/duplicate-queries.md"],
+        Project: ["CHANGELOG.md", "DESIGN.md", "SPEC.md"]
+      ],
+      groups_for_modules: [
+        Setup: [Sightline, Sightline.Plug, Sightline.Config],
+        Tests: [Sightline.Assertions],
+        Data: [Sightline.Unit, Sightline.Query, Sightline.Finding]
+      ]
     ]
   end
 end
