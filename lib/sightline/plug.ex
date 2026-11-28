@@ -72,7 +72,8 @@ defmodule Sightline.Plug do
 
         matches ->
           {at, _} = List.last(matches)
-          <<head::binary-size(at), tail::binary>> = body
+          head = binary_part(body, 0, at)
+          tail = binary_part(body, at, byte_size(body) - at)
           %{conn | resp_body: [head, snippet(conn, page), tail]}
       end
     else
