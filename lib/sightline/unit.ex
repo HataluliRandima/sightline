@@ -44,6 +44,7 @@ defmodule Sightline.Unit do
           connected?: boolean() | nil,
           method: String.t() | nil,
           path: String.t() | nil,
+          page: String.t() | nil,
           route: String.t() | nil,
           plug: module() | nil,
           action: atom() | nil,
@@ -69,6 +70,8 @@ defmodule Sightline.Unit do
     :connected?,
     :method,
     :path,
+    # the toolbar's id for the page this request rendered (Sightline.Plug)
+    :page,
     :route,
     :plug,
     :action,
@@ -81,6 +84,8 @@ defmodule Sightline.Unit do
     dropped_queries: 0,
     db_time_us: 0,
     findings: [],
+    # the collector's change counter when this unit last changed (toolbar)
+    version: 0,
     # the collector's running tallies (Sightline.Analysis); nil in the
     # units it hands out
     analysis: nil

@@ -46,6 +46,9 @@ defmodule Sightline.Collector do
             dropped_queries: 0,
             orphan_queries: 0,
             seq: 0,
+            # bumped on every change to a unit; the toolbar asks for changes
+            # since the version it last saw (FR18)
+            version: 0,
             # SQL => {statement, fingerprint}; cleared when full
             fingerprints: %{},
             # Sightline.Schemas index for FR12 hints, rebuilt when stale
@@ -71,6 +74,15 @@ defmodule Sightline.Collector do
 
   def stats, do: GenServer.call(__MODULE__, :stats)
 
+  @doc """
+  Units changed after `since` (a version from an earlier call), newest
+  first and without their queries, with the current version:
+  `{version, units}`. `filter` keeps units
+  of one page: `%{page: id, sockets: [socket_id]}` matches the request that
+  rendered the page and every unit of its LiveViews (FR17, FR18).
+  """
+  def changes(since, filter \\ :all), do: GenServer.call(__MODULE__, {:changes, since, filter})
+
   def reset, do: GenServer.call(__MODULE__, :reset)
 
   ## Callbacks
@@ -95,6 +107,25 @@ defmodule Sightline.Collector do
   @impl true
   def handle_call({:configure, config, otp_apps}, _from, state) do
     {:reply, :ok, state |> configure_state(config, otp_apps) |> enforce_unit_cap()}
+  end
+
+  def handle_call({:changes, since, filter}, _from, state) do
+    units =
+      state.order
+      |> :queue.to_list()
+      |> Enum.reverse()
+      |> Enum.flat_map(fn id ->
+        case state.units do
+          %{^id => %Unit{version: v} = unit} when v > since ->
+            # summaries only: the queries stay here until a unit's detail is asked for
+            if matches?(unit, filter), do: [%{finalize(unit, state) | queries: []}], else: []
+
+          _ ->
+            []
+        end
+      end)
+
+    {:reply, {state.version, units}, state}
   end
 
   def handle_call(:units, _from, state) do
@@ -170,7 +201,7 @@ defmodule Sightline.Collector do
           insert_unit(state, struct(%Unit{id: id, pid: pid}, attrs))
       end
 
-    {:noreply, state}
+    {:noreply, bump(state, id)}
   end
 
   def handle_info({:sightline, :stop, id, duration, status}, state) do
@@ -183,6 +214,7 @@ defmodule Sightline.Collector do
 
           put_in(state.units[id], %{unit | status: status, duration_us: duration_us})
           |> log_now(id)
+          |> bump(id)
 
         _ ->
           state
@@ -206,7 +238,7 @@ defmodule Sightline.Collector do
   def handle_info({:sightline, :query, owner, raw}, state) do
     Shedder.handled()
     {state, unit_id} = owner_unit(state, owner)
-    {:noreply, add_query(state, unit_id, raw)}
+    {:noreply, state |> add_query(unit_id, raw) |> bump(unit_id)}
   end
 
   def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
@@ -430,6 +462,24 @@ defmodule Sightline.Collector do
         cache = if map_size(cache) >= @max_fingerprints, do: %{}, else: cache
         {classified, %{state | fingerprints: Map.put(cache, sql, classified)}}
     end
+  end
+
+  defp bump(state, id) do
+    case state.units do
+      %{^id => unit} ->
+        version = state.version + 1
+        %{state | version: version, units: Map.put(state.units, id, %{unit | version: version})}
+
+      _ ->
+        state
+    end
+  end
+
+  defp matches?(_unit, :all), do: true
+
+  defp matches?(%Unit{} = unit, %{} = filter) do
+    page = Map.get(filter, :page)
+    (page != nil and unit.page == page) or unit.socket_id in Map.get(filter, :sockets, [])
   end
 
   defp findings(%Unit{analysis: nil}, _state), do: []

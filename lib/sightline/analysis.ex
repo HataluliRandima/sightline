@@ -46,6 +46,17 @@ defmodule Sightline.Analysis do
   def group_key(%Query{repo: repo, fingerprint: fp, call_site: site}),
     do: {repo, fp, site_key(site)}
 
+  @doc "The key of the queries a finding stands for (FR19 groups rows by it)."
+  def finding_key(%Finding{type: :n_plus_one, repo: r, fingerprint: fp, call_site: site}),
+    do: {:n_plus_one, {r, fp, site_key(site)}}
+
+  def finding_key(%Finding{type: :duplicate, repo: r, sql: sql, params_hash: h}),
+    do: {:duplicate, {r, sql, h}}
+
+  @doc "The keys a query has in each kind of finding."
+  def query_keys(%Query{} = q),
+    do: {{:n_plus_one, group_key(q)}, {:duplicate, {q.repo, q.sql, q.params_hash}}}
+
   defp site_key(nil), do: nil
 
   defp site_key(%{module: m, function: f, arity: a} = site),
@@ -199,7 +210,8 @@ defmodule Sightline.Analysis do
           call_site: first.call_site,
           call_site_status: first.call_site_status,
           call_sites: if(sites == [], do: [first.call_site], else: sites),
-          first_seq: dup.first_seq
+          first_seq: dup.first_seq,
+          params_hash: first.params_hash
         }
       end
 

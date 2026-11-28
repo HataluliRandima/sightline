@@ -87,7 +87,8 @@ defmodule Sightline.Capture.Handlers do
       path: Map.get(conn, :request_path),
       route: Map.get(metadata, :route),
       plug: Map.get(metadata, :plug),
-      action: action(Map.get(metadata, :plug_opts))
+      action: action(Map.get(metadata, :plug_opts)),
+      page: page(conn)
     }
   end
 
@@ -110,6 +111,10 @@ defmodule Sightline.Capture.Handlers do
   end
 
   def span_attrs(_metadata, _kind), do: %{}
+
+  # set by Sightline.Plug before the router runs
+  defp page(%{private: %{sightline_page: page}}) when is_binary(page), do: page
+  defp page(_conn), do: nil
 
   defp action(action) when is_atom(action), do: action
   defp action(_), do: nil

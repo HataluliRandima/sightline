@@ -48,7 +48,8 @@ defmodule Sightline.Finding do
           call_sites: [Sightline.Query.call_site() | nil],
           first_seq: non_neg_integer(),
           hint: hint() | nil,
-          repeats: non_neg_integer()
+          repeats: non_neg_integer(),
+          params_hash: non_neg_integer() | nil
         }
 
   defstruct [
@@ -63,7 +64,9 @@ defmodule Sightline.Finding do
     :first_seq,
     :hint,
     call_sites: [],
-    repeats: 0
+    repeats: 0,
+    # a duplicate's parameter hash (never the parameters, NFR5)
+    params_hash: nil
   ]
 
   @doc "The suggested fix as one line, such as `preload(:comments) on Fixture.Post`."
