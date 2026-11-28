@@ -230,8 +230,7 @@ collector; units handed out carry only the findings.
 
 ### Spec decisions (2026-11-28)
 
-Decided with the spec owner and laid in the canonical doc as suggestions
-(FR11: `sg_b9g7kfdrpf`, FR13: `sg_h9inm7slyo`):
+Decided with the spec owner and accepted into the canonical doc (rev 32):
 
 1. **Reads only.** Only `SELECT` and `WITH` statements can be N+1s or
    duplicates. Writes in a loop (fixture N6) are often intentional, for
