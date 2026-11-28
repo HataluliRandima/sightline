@@ -4,6 +4,8 @@
   "description": "Browser tests for the Sightline toolbar (FR17-FR20, FR22, NFR7). Test tooling only: users never need Node (NFR6).",
   "type": "module",
   "devDependencies": {
-    "playwright": "1.65.1"
+    "gifenc": "^1.0.3",
+    "playwright": "1.65.1",
+    "pngjs": "^7.0.0"
   }
 }

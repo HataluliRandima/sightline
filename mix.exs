@@ -102,6 +102,8 @@ defmodule Sightline.MixProject do
     [
       main: "readme",
       source_ref: "v#{@version}",
+      # the README's demo GIF
+      assets: %{"docs/images" => "docs/images"},
       extras: [
         "README.md",
         "guides/quick-start.md",

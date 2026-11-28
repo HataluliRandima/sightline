@@ -6,6 +6,10 @@ Sightline is a dev-only Phoenix toolbar that shows the Ecto queries behind every
 LiveView event and flags N+1 queries with the exact line to fix, plus ExUnit
 assertions (`assert_max_queries`, `refute_n_plus_one`).
 
+![Sightline in a LiveView app: the bar, the live timeline, and an N+1 shown as one row with its line of code and fix](docs/images/demo.gif)
+
+<sub>Recorded from the quick-start app (`test/quickstart`) with `scripts/demo.sh`.</sub>
+
 > **Status: pre-release.** Everything below works and is tested; it is not
 > on Hex yet.
 
@@ -86,6 +90,10 @@ scripts/matrix.sh                 # every locally installed Elixir/OTP pairing
 npm ci --prefix test/browser
 (cd test/browser && npx playwright install chromium)
 mix test --only browser           # SIGHTLINE_CHROME=/path/to/chrome to use your own
+
+# the README quick start, built as a real app and booted in dev and prod
+mix test --only quickstart
+scripts/demo.sh                   # re-records docs/images/demo.gif from that app
 ```
 
 Version pins for the compatibility matrix (NFR4): `SIGHTLINE_LV=0.20|1.0|1.1|1.2`,

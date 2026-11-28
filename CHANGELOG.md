@@ -29,3 +29,15 @@
   `PLUG_EDITOR`, or can be copied. The toolbar renders in a shadow DOM, uses
   its own Server-Sent Events connection, and works from the keyboard in light
   and dark themes.
+- Setup (FR1, FR2): add the dependency and `plug Sightline.Plug`; Sightline
+  attaches by itself in dev. In test only the assertions attach, while they
+  run. Anywhere else it attaches nothing, injects nothing, refuses
+  `attach/1` and the assertions, and logs one warning.
+- Ignore list (FR26): `ignore:` rules by call site, table or LiveView keep
+  accepted findings out of the badge, the terminal and `refute_n_plus_one`;
+  they stay visible, marked, in the detail view.
+- Failure handling (FR3): the collector survives malformed messages, and
+  Sightline's supervisor tolerates bursts of restarts. A request whose router
+  pipeline raised is closed when the next request on its connection starts.
+- Guides on HexDocs: quick start, N+1 queries, duplicate queries, test
+  assertions, configuration, known limitations.
