@@ -34,4 +34,4 @@ Fixture.Seeds.seed!()
 Ecto.Adapters.SQL.Sandbox.mode(Fixture.Repo, :manual)
 Ecto.Adapters.SQL.Sandbox.mode(Fixture.RepoNoStack, :manual)
 
-ExUnit.start(exclude: [:soak])
+ExUnit.start(exclude: [:soak, :browser])

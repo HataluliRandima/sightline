@@ -6,6 +6,14 @@ defmodule Fixture.Router do
   pipeline :browser do
     plug :fetch_session
     plug :fetch_query_params
+    plug :protect_from_forgery
+    plug :put_root_layout, html: {Fixture.Layouts, :root}
+    plug :assign_hostile, false
+  end
+
+  # the same pages under app CSS that tries to restyle everything (FR22)
+  pipeline :hostile do
+    plug :assign_hostile, true
   end
 
   scope "/" do
@@ -15,18 +23,93 @@ defmodule Fixture.Router do
     live "/preloaded", Fixture.PreloadedLive
     get "/plain/posts", Fixture.PostController, :index
   end
+
+  scope "/hostile" do
+    pipe_through [:browser, :hostile]
+
+    live "/posts", Fixture.PostsLive, as: :hostile_posts
+  end
+
+  def assign_hostile(conn, hostile?), do: Plug.Conn.assign(conn, :hostile, hostile?)
+end
+
+defmodule Fixture.EndpointPlugs do
+  @moduledoc false
+  # The fixture endpoint's pipeline, shared by Fixture.Endpoint (tests
+  # without a server) and Fixture.BrowserEndpoint (browser tests over HTTP).
+  defmacro __using__(_opts) do
+    quote do
+      @session_options [store: :cookie, key: "_fixture", signing_salt: "sightline-fx"]
+
+      socket "/live", Phoenix.LiveView.Socket,
+        websocket: [connect_info: [session: @session_options]]
+
+      # Phoenix's and LiveView's own browser scripts, for the root layout
+      plug Plug.Static, at: "/assets", from: {:phoenix, "priv/static"}, only: ~w(phoenix.min.js)
+
+      plug Plug.Static,
+        at: "/assets",
+        from: {:phoenix_live_view, "priv/static"},
+        only: ~w(phoenix_live_view.min.js)
+
+      # where an app puts it: before the router (FR1, step 5)
+      plug Sightline.Plug
+
+      plug Plug.Session, @session_options
+      plug Fixture.Router
+    end
+  end
 end
 
 defmodule Fixture.Endpoint do
   @moduledoc false
   use Phoenix.Endpoint, otp_app: :sightline
+  use Fixture.EndpointPlugs
+end
 
-  @session_options [store: :cookie, key: "_fixture", signing_salt: "sightline-fx"]
+defmodule Fixture.BrowserEndpoint do
+  @moduledoc false
+  use Phoenix.Endpoint, otp_app: :sightline
+  use Fixture.EndpointPlugs
+end
 
-  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]
+defmodule Fixture.Layouts do
+  @moduledoc false
+  use Phoenix.Component
 
-  plug Plug.Session, @session_options
-  plug Fixture.Router
+  # A real page: Phoenix and LiveView's JavaScript connect a LiveSocket, as in
+  # an app, so browser tests see the toolbar beside a working LiveView.
+  def root(assigns) do
+    ~H"""
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="csrf-token" content={Phoenix.Controller.get_csrf_token()} />
+        <title>Fixture</title>
+        <style :if={@hostile}>
+          * { font-family: "Comic Sans MS", cursive !important; color: rgb(255, 0, 0) !important;
+              line-height: 3 !important; letter-spacing: 4px !important; text-transform: uppercase !important; }
+          button { background: rgb(0, 255, 0) !important; border: 6px solid rgb(0, 0, 255) !important;
+                   padding: 24px !important; font-size: 30px !important; }
+          pre, ol, li, div, span { margin: 40px !important; padding: 40px !important; }
+        </style>
+        <script src="/assets/phoenix.min.js"></script>
+        <script src="/assets/phoenix_live_view.min.js"></script>
+        <script>
+          document.addEventListener("DOMContentLoaded", function () {
+            var token = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+            window.liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {params: {_csrf_token: token}});
+            window.liveSocket.connect();
+          });
+        </script>
+      </head>
+      <body>
+        <%= @inner_content %>
+      </body>
+    </html>
+    """
+  end
 end
 
 defmodule Fixture.ErrorHTML do
@@ -253,6 +336,11 @@ defmodule Fixture.PostsLive do
   def render(assigns) do
     ~H"""
     <div id="posts">
+      <nav>
+        <button id="load-authors" phx-click="load_authors">Load authors</button>
+        <button id="dup" phx-click="dup">Duplicate</button>
+        <button id="preload-all" phx-click="preload_all">Preload all</button>
+      </nav>
       <p :for={post <- @posts} id={"post-#{post.id}"}>
         <%= post.title %>
         <.author_badge :if={@show_badges} author_id={post.author_id} />

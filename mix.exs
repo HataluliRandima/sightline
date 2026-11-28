@@ -52,6 +52,8 @@ defmodule Sightline.MixProject do
       {:floki, ">= 0.30.0", only: :test},
       {:lazy_html, ">= 0.1.0", only: :test},
       {:jason, "~> 1.0", only: :test},
+      # a real HTTP server for the browser tests (test/browser)
+      {:bandit, "~> 1.0", only: :test},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}
     ]
   end
@@ -84,7 +86,8 @@ defmodule Sightline.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
+      # priv holds the toolbar's script (NFR6: no build step for users)
+      files: ~w(lib priv mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
     ]
   end
 

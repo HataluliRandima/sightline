@@ -1,0 +1,274 @@
+defmodule Sightline.ToolbarTest do
+  # The toolbar's server side (FR17-FR20): injection into pages, the event
+  # stream, unit details and editor links. What the browser does with them is
+  # tested in a real browser (test/sightline/browser_test.exs).
+  use Sightline.CaptureCase
+
+  alias Sightline.Toolbar.{Editor, JSON, SQL, Stream}
+
+  # A connection adapter that hands every chunk of a stream to the test and
+  # reports the connection closed once the test says so.
+  defmodule StreamAdapter do
+    @moduledoc false
+    def send_chunked(state, _status, _headers), do: {:ok, nil, state}
+
+    def chunk(%{test: test, closed: closed}, body) do
+      if :atomics.get(closed, 1) == 1 do
+        {:error, :closed}
+      else
+        send(test, {:chunk, IO.iodata_to_binary(body)})
+        {:ok, nil, %{test: test, closed: closed}}
+      end
+    end
+  end
+
+  defp stream(filter) do
+    test = self()
+    closed = :atomics.new(1, [])
+
+    conn = %{
+      Plug.Test.conn(:get, "/__sightline/events")
+      | adapter: {StreamAdapter, %{test: test, closed: closed}}
+    }
+
+    task = Task.async(fn -> Stream.run(conn, filter, poll_ms: 50, ping_ms: 200) end)
+    {task, closed}
+  end
+
+  defp stop_stream({task, closed}) do
+    :atomics.put(closed, 1, 1)
+    Task.await(task, 2_000)
+  end
+
+  # the summaries of the next `units` event
+  defp next_units(timeout) do
+    receive do
+      {:chunk, "event: units\ndata: " <> data} ->
+        data |> String.trim() |> Jason.decode!() |> Map.fetch!("units")
+
+      {:chunk, _other} ->
+        next_units(timeout)
+    after
+      timeout -> flunk("no units event within #{timeout} ms")
+    end
+  end
+
+  defp detail(id) do
+    conn = get(build_conn(), "/__sightline/units/#{JSON.id(id)}")
+    {conn.status, Jason.decode!(conn.resp_body)}
+  end
+
+  defp at(id), do: "test/support/fixture/web.ex:#{Expectations.line(id)}"
+
+  describe "FR17: the toolbar is put on every HTML page" do
+    test "before </body>, with a page id that links the page to its request", %{conn: conn} do
+      html = conn |> get("/posts") |> html_response(200)
+
+      [_, page] =
+        Regex.run(~r/<sightline-toolbar data-page="([^"]+)" data-base="\/__sightline">/, html)
+
+      assert html =~ ~r{<script src="/__sightline/toolbar.js\?v=[\w-]+" defer></script>\s*</body>}
+
+      request = unit!(kind: :request, path: "/posts")
+      assert request.page == page
+    end
+
+    test "each page gets its own id", %{conn: conn} do
+      ids =
+        for _ <- 1..2 do
+          html = conn |> get("/posts") |> html_response(200)
+          Regex.run(~r/data-page="([^"]+)"/, html, capture: :all_but_first)
+        end
+
+      assert length(Enum.uniq(ids)) == 2
+    end
+
+    test "other responses are left alone", %{conn: conn} do
+      body = conn |> get("/plain/posts") |> text_response(200)
+      refute body =~ "sightline-toolbar"
+    end
+
+    test "nothing is injected or served while Sightline is detached", %{conn: conn} do
+      Sightline.detach()
+      refute conn |> get("/posts") |> html_response(200) =~ "sightline-toolbar"
+      assert get(build_conn(), "/__sightline/toolbar.js").status == 404
+    end
+
+    test "the script is served from the package, without a build step (NFR6)" do
+      conn = get(build_conn(), "/__sightline/toolbar.js")
+      assert conn.status == 200
+      assert [content_type] = Plug.Conn.get_resp_header(conn, "content-type")
+      assert content_type =~ "text/javascript"
+      assert conn.resp_body == File.read!("priv/static/sightline/toolbar.js")
+    end
+
+    test "unknown paths under /__sightline answer 404" do
+      assert get(build_conn(), "/__sightline/nope").status == 404
+      assert get(build_conn(), "/__sightline/units/nope").status == 404
+      assert get(build_conn(), "/__sightline/units/u0").status == 404
+    end
+  end
+
+  describe "FR18: the event stream" do
+    test "a new LiveView event reaches the stream within a second, with its summary",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/posts")
+      s = stream(%{page: nil, sockets: [view.id]})
+
+      # first answer: what the page already ran (mounts)
+      first = next_units(1_000)
+      assert Enum.any?(first, &(&1["kind"] == "mount"))
+
+      started = System.monotonic_time(:millisecond)
+      render_click(view, "load_authors", %{})
+
+      unit =
+        Enum.find_value(1..10, fn _ ->
+          Enum.find(next_units(1_000), &(&1["event"] == "load_authors" and &1["status"] == "ok"))
+        end)
+
+      assert System.monotonic_time(:millisecond) - started < 1_000
+
+      assert unit["label"] == ~s(Fixture.PostsLive handle_event "load_authors")
+      assert unit["module"] == "Fixture.PostsLive"
+      assert unit["query_count"] == 10
+      assert unit["db_time_us"] > 0
+      assert unit["n_plus_one"] == 1
+      assert unit["warnings"] == 1
+
+      stop_stream(s)
+    end
+
+    test "only the page's units: its request and its LiveViews", %{conn: conn} do
+      html = conn |> get("/posts") |> html_response(200)
+      [page] = Regex.run(~r/data-page="([^"]+)"/, html, capture: :all_but_first)
+      {:ok, view, _html} = live(build_conn(), "/posts")
+      # another page's request, not in the filter
+      get(build_conn(), "/plain/posts")
+      unit!(kind: :request, path: "/plain/posts", queries: 11)
+
+      s = stream(%{page: page, sockets: [view.id]})
+      units = next_units(1_000)
+
+      assert Enum.any?(units, &(&1["kind"] == "request"))
+      refute Enum.any?(units, &(&1["label"] == "GET /plain/posts"))
+      assert units |> Enum.reject(&(&1["kind"] == "request")) |> Enum.all?(&(&1["kind"] != nil))
+
+      stop_stream(s)
+    end
+
+    test "the stream ends when the browser goes away" do
+      {task, closed} = stream(%{page: "none", sockets: []})
+      assert_receive {:chunk, "retry: " <> _}, 1_000
+      :atomics.put(closed, 1, 1)
+      # the next write fails: a ping while nothing changes
+      assert %Plug.Conn{} = Task.await(task, 2_000)
+    end
+  end
+
+  describe "FR19: the detail of a unit" do
+    test "queries in execution order, an N+1 collapsed into one row with its count", %{conn: conn} do
+      assert get(conn, "/plain/posts").status == 200
+      unit = unit!(kind: :request, path: "/plain/posts", queries: 11)
+
+      {200, detail} = detail(unit.id)
+
+      assert detail["label"] == "GET /plain/posts"
+      assert [first, group] = detail["rows"]
+
+      assert first["type"] == "query"
+      assert first["sql"] =~ ~r/SELECT .*\nFROM [`"]posts[`"]/s
+      assert first["num_rows"] == Fixture.Seeds.posts()
+      assert is_integer(first["query_us"])
+      assert first["call_site"]["text"] =~ "Fixture.PostController.index/2"
+
+      assert group["type"] == "n_plus_one"
+      assert group["count"] == 10
+      assert group["kept"] == 10
+      assert group["hint"] == "preload(:author) on Fixture.Post"
+      assert group["call_site"]["copy"] == at("P6")
+      assert length(group["queries"]) == 10
+
+      assert [%{"type" => "n_plus_one", "text" => text}] = detail["findings"]
+      assert text =~ "N+1 query: 10 queries"
+    end
+
+    test "duplicates are marked on their rows (N5)", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/posts")
+      render_click(view, "dup", %{})
+      unit = unit!(kind: :handle_event, event: "dup", queries: 2)
+
+      {200, detail} = detail(unit.id)
+      assert Enum.map(detail["rows"], & &1["duplicate"]) == [2, 2]
+    end
+
+    test "an N+1 past the per-unit cap shows its full count", %{conn: conn} do
+      :ok =
+        Sightline.attach(
+          repos: [Fixture.Repo, Fixture.RepoNoStack],
+          otp_apps: [:sightline],
+          max_queries_per_unit: 4
+        )
+
+      assert get(conn, "/plain/posts").status == 200
+      unit = unit!(kind: :request, path: "/plain/posts", queries: 11)
+
+      {200, detail} = detail(unit.id)
+      assert [_first, %{"count" => 10, "kept" => 3}] = detail["rows"]
+      assert detail["dropped_queries"] == 7
+    end
+
+    test "SQL is laid out one clause per line; quoted text is untouched" do
+      assert SQL.format(
+               ~s{SELECT a FROM "t" AS t0 INNER JOIN "u" AS u1 ON t0.id = u1.t_id WHERE (t0.a = $1) AND (t0.b = 'x FROM y') ORDER BY t0.a LIMIT 5}
+             ) ==
+               ~s{SELECT a\nFROM "t" AS t0\nINNER JOIN "u" AS u1 ON t0.id = u1.t_id\nWHERE (t0.a = $1)\n  AND (t0.b = 'x FROM y')\nORDER BY t0.a\nLIMIT 5}
+    end
+  end
+
+  describe "FR20: call sites open in the editor (PLUG_EDITOR)" do
+    test "with PLUG_EDITOR, a link; without, the file and line to copy", %{conn: conn} do
+      assert get(conn, "/plain/posts").status == 200
+      unit = unit!(kind: :request, path: "/plain/posts", queries: 11)
+
+      System.delete_env("PLUG_EDITOR")
+      {200, plain} = detail(unit.id)
+      [_, group] = plain["rows"]
+      assert group["call_site"]["editor_url"] == nil
+      assert group["call_site"]["copy"] == at("P6")
+
+      System.put_env("PLUG_EDITOR", "vscode://file/__FILE__:__LINE__")
+
+      try do
+        {200, linked} = detail(unit.id)
+        [_, group] = linked["rows"]
+        absolute = Path.expand("test/support/fixture/web.ex")
+
+        assert group["call_site"]["editor_url"] ==
+                 "vscode://file/#{absolute}:#{Expectations.line("P6")}"
+      after
+        System.delete_env("PLUG_EDITOR")
+      end
+    end
+
+    test "the placeholders follow Plug.Debugger" do
+      assert Editor.url(nil, "lib/a.ex", 3) == nil
+      assert Editor.url("x://__FILE__:__LINE__", nil, 3) == nil
+
+      assert Editor.url("txmt://open/?url=file://__FILE__&line=__LINE__", "lib/my app.ex", 7) ==
+               "txmt://open/?url=file://#{URI.encode(Path.expand("lib/my app.ex"))}&line=7"
+
+      assert Editor.url("x:///project/__RELATIVEFILE__:__LINE__", "lib/a.ex", 9) ==
+               "x:///project/lib/a.ex:9"
+    end
+  end
+
+  test "unit ids round-trip through their string form" do
+    for id <- [42, {:other, 7}, {:background, 9}] do
+      assert {:ok, ^id} = id |> JSON.id() |> JSON.parse_id()
+    end
+
+    assert JSON.parse_id("x1") == :error
+    assert JSON.parse_id("u1x") == :error
+  end
+end
