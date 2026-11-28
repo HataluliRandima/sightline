@@ -1,11 +1,11 @@
 <!--
   A copy of Sightline's product spec, exported from the canonical version
-  (kept privately by the project owner) at revision 15 on 2026-11-27. If they
+  (kept privately by the project owner) at revision 22 on 2026-11-28. If they
   disagree, the canonical version wins: spec changes are made there and
   exported here again.
 -->
 
-> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 15 on 2026-11-27.
+> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 22 on 2026-11-28.
 
 # Sightline: Product Spec
 
@@ -77,7 +77,7 @@ The MVP is 19 of the 26 requirements below; the other 7 are marked Later. Each a
 | ID | Requirement | Priority | Acceptance criteria |
 | --- | --- | --- | --- |
 | FR5 | Record every Ecto query from Ecto's telemetry events | MVP | Each query records SQL, repo, source table, row count and queue, query and decode times. Works with the Postgres, MySQL and SQLite adapters. |
-| FR6 | Attach each query to the unit of work that caused it: an HTTP request, a LiveView `mount`, `handle_params` or `handle_event`, or a LiveComponent `update` or `handle_event` | MVP | A query run inside `handle_event("save", ...)` appears under that event, with the LiveView module and event name, not under the page request. Queries in a LiveView process outside an instrumented callback are grouped under "Other", never dropped. |
+| FR6 | Attach each query to the unit of work that caused it: an HTTP request, a LiveView `mount`, `handle_params`, `handle_event` or `render`, or a LiveComponent `update` or `handle_event` | MVP | A query run inside `handle_event("save", ...)` appears under that event, with the LiveView module and event name, not under the page request. Queries in a LiveView process outside an instrumented callback are grouped under "Other", never dropped. |
 | FR7 | Credit queries run in child processes to the parent unit of work | MVP | Queries from `Task.async` and from parallel `Repo.preload` inside an event appear under that event, using `$callers`. |
 | FR8 | Record the call site of each query | MVP | With the repo's `stacktrace: true` option, each query shows the first frame in the app's own modules as file, line and function. Without it, the toolbar shows a one-line hint on how to enable it. |
 | FR9 | Keep memory bounded | MVP | Keeps the last 200 units of work and at most 1,000 queries per unit, both configurable. Older data is dropped and the drop is counted. Memory stays flat in a 30-minute load test. |
@@ -128,7 +128,7 @@ The tool must be invisible when it is off and cheap when it is on; the targets b
 | NFR1 | Overhead | Adds under 50 µs per query and under 5% to a typical page or event's server time in `dev`. Measured with a benchmark in the repo. |
 | NFR2 | Memory | Bounded by FR9 caps; the collector process cannot grow its mailbox without limit and sheds load if it falls behind. |
 | NFR3 | Isolation | All capture work runs outside the request and LiveView processes where possible; handlers only copy small data and send it on. |
-| NFR4 | Compatibility | Elixir 1.15+, OTP 26+, Phoenix 1.7+, LiveView 0.20 and 1.x, Ecto SQL 3.10+. CI runs a version matrix. |
+| NFR4 | Compatibility | Elixir 1.15+, OTP 26+, Phoenix 1.7+, LiveView 0.20.2+ and 1.x, Ecto SQL 3.10+. CI runs a version matrix. |
 | NFR5 | Privacy | Parameters hidden by default (FR10); nothing is written to disk or sent over the network beyond the local toolbar. |
 | NFR6 | Packaging | No required runtime dependency beyond Phoenix, LiveView, Ecto and `:telemetry`; the toolbar's JS and CSS ship inside the package with no build step for users. |
 | NFR7 | Accessibility | The toolbar is keyboard-navigable and readable in light and dark themes. |

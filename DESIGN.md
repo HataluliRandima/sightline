@@ -145,8 +145,8 @@ flowchart LR
 
 ## 5. Spec decisions and measured findings
 
-Decided with the spec owner on 2026-11-27 and laid as suggestions in the
-canonical doc:
+Decided with the spec owner on 2026-11-27 and accepted into the canonical
+doc (rev 22):
 
 - **NFR4:** LiveView floor raised to 0.20.2. 0.20.0 and 0.20.1 instrument
   neither LiveComponent `update` nor LiveView `render`.
