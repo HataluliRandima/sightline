@@ -13,6 +13,8 @@ defmodule Sightline.CollectorTest do
       Collector.reset()
     end)
 
+    # earlier test modules may have left another configuration
+    Collector.configure(Config.build(), [])
     Collector.reset()
     :ok
   end
@@ -120,15 +122,22 @@ defmodule Sightline.CollectorTest do
       collector = Process.whereis(Collector)
       :sys.suspend(collector)
 
-      results =
+      {results, queued} =
         try do
-          for _ <- 1..1_000,
-              do: notify({:sightline, :query, {:background, self()}, raw_query()}, 100)
+          results =
+            for _ <- 1..1_000,
+                do: notify({:sightline, :query, {:background, self()}, raw_query()}, 100)
+
+          # capture messages only: monitor and timer messages are not sent
+          # by handlers and do not count against the in-flight cap
+          {:messages, messages} = Process.info(collector, :messages)
+          {results, Enum.count(messages, &match?({:sightline, _, _, _}, &1))}
         after
-          {:message_queue_len, len} = Process.info(collector, :message_queue_len)
-          assert len <= 100
+          # never leave the collector suspended for the tests that follow
           :sys.resume(collector)
         end
+
+      assert queued <= 100
 
       assert Enum.count(results, &(&1 == :sent)) == 100
       assert Enum.count(results, &(&1 == :shed)) == 900

@@ -191,8 +191,16 @@ defmodule Sightline.Collector do
     {:noreply, state}
   end
 
-  def handle_info({:sightline_log, id}, state) do
-    {:noreply, log_now(%{state | log_timers: Map.delete(state.log_timers, id)}, id)}
+  def handle_info({:sightline_log, id, ref}, state) do
+    case state.log_timers do
+      # only the latest timer of a unit counts; a cancelled one may already
+      # have been queued
+      %{^id => {_timer, ^ref}} ->
+        {:noreply, log_now(%{state | log_timers: Map.delete(state.log_timers, id)}, id)}
+
+      _ ->
+        {:noreply, state}
+    end
   end
 
   def handle_info({:sightline, :query, owner, raw}, state) do
@@ -450,12 +458,13 @@ defmodule Sightline.Collector do
 
   defp log_later(state, %Unit{id: id}) do
     case state.log_timers do
-      %{^id => timer} -> Process.cancel_timer(timer)
+      %{^id => {timer, _ref}} -> Process.cancel_timer(timer)
       _ -> :ok
     end
 
-    timer = Process.send_after(self(), {:sightline_log, id}, @log_quiet_ms)
-    %{state | log_timers: Map.put(state.log_timers, id, timer)}
+    ref = make_ref()
+    timer = Process.send_after(self(), {:sightline_log, id, ref}, @log_quiet_ms)
+    %{state | log_timers: Map.put(state.log_timers, id, {timer, ref})}
   end
 
   defp log_now(%{config: %{log_findings: false}} = state, _id), do: state

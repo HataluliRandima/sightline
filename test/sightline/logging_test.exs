@@ -139,7 +139,9 @@ defmodule Sightline.LoggingTest do
     end
 
     test "late queries after the unit was logged do not log it again" do
-      collector = Process.whereis(Sightline.Collector)
+      # through the shedder, as the handlers send, so its in-flight count
+      # stays balanced (NFR2)
+      notify = &Sightline.Capture.Shedder.notify(&1, 10_000)
       id = System.unique_integer([:positive])
       pid = self()
 
@@ -162,11 +164,11 @@ defmodule Sightline.LoggingTest do
 
       lines =
         logged(fn ->
-          send(collector, {:sightline, :start, id, pid, %{kind: :handle_event, event: "e"}})
-          for i <- 1..3, do: send(collector, {:sightline, :query, id, raw.(i)})
-          send(collector, {:sightline, :stop, id, 0, :ok})
+          notify.({:sightline, :start, id, pid, %{kind: :handle_event, event: "e"}})
+          for i <- 1..3, do: notify.({:sightline, :query, id, raw.(i)})
+          notify.({:sightline, :stop, id, 0, :ok})
           # children finishing after the unit stopped
-          for i <- 4..6, do: send(collector, {:sightline, :query, id, raw.(i)})
+          for i <- 4..6, do: notify.({:sightline, :query, id, raw.(i)})
         end)
 
       assert [line] = lines
