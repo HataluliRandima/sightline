@@ -9,10 +9,12 @@ defmodule Sightline.Application do
   def start(_type, _args) do
     children = [
       Sightline.Capture.Tables,
-      Sightline.Collector
+      Sightline.Collector,
+      # attaches handlers only while a test assertion runs (FR2, FR23)
+      Sightline.Recorder
     ]
 
-    # rest_for_one: the collector reads the tables' counters at init
+    # rest_for_one: the collector and the recorder use the tables
     Supervisor.start_link(children, strategy: :rest_for_one, name: Sightline.Supervisor)
   end
 end

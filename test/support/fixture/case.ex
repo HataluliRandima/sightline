@@ -1,8 +1,10 @@
 defmodule Fixture.Case do
   @moduledoc false
-  # Tests against the fixture app. The sandbox runs in shared mode so the
-  # LiveView process, its Task children and Ecto's preloader tasks can all
-  # query, so these tests cannot be async.
+  # Tests against the fixture app. By default the sandbox runs in shared
+  # mode, so any process can query and the test cannot be async. With
+  # `async: true` each test owns its connection, and only processes that
+  # have it in `$callers` (LiveViews from live/2, their Tasks) can query, as
+  # in an app's own async LiveView tests (FR23).
   use ExUnit.CaseTemplate
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -16,13 +18,11 @@ defmodule Fixture.Case do
   end
 
   setup tags do
-    if tags[:async], do: raise("Fixture.Case tests must not be async")
-
     owners =
       for repo <- [Fixture.Repo, Fixture.RepoNoStack],
           do:
             Sandbox.start_owner!(repo,
-              shared: true,
+              shared: not tags[:async],
               # the sandbox reclaims a connection after 120 s by default
               ownership_timeout: Map.get(tags, :ownership_timeout, 120_000)
             )

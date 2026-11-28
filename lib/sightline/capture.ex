@@ -79,7 +79,8 @@ defmodule Sightline.Capture do
 
   def repo_started(_repo), do: :ok
 
-  defp repo_prefix(repo) do
+  @doc false
+  def repo_prefix(repo) do
     case repo.config()[:telemetry_prefix] do
       prefix when is_list(prefix) -> prefix
       _ -> repo |> Module.split() |> Enum.map(&(&1 |> Macro.underscore() |> String.to_atom()))
