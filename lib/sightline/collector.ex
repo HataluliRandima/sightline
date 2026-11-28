@@ -187,8 +187,45 @@ defmodule Sightline.Collector do
   end
 
   @impl true
-  def handle_info({:sightline, :start, id, pid, attrs}, state) do
+  # Capture messages, each processed under a guard (FR3): a message that
+  # fails is counted and logged once, and the collector keeps its units
+  # instead of crashing and losing them.
+  def handle_info(message, state)
+      when is_tuple(message) and elem(message, 0) == :sightline and tuple_size(message) in [4, 5] do
+    # balanced first, whatever happens to the message (NFR2)
     Shedder.handled()
+
+    try do
+      process(message, state)
+    catch
+      kind, reason ->
+        Sightline.Capture.Handlers.failure(:collector, kind, reason, __STACKTRACE__)
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:sightline_log, id, ref}, state) do
+    case state.log_timers do
+      # only the latest timer of a unit counts; a cancelled one may already
+      # have been queued
+      %{^id => {_timer, ^ref}} ->
+        {:noreply, log_now(%{state | log_timers: Map.delete(state.log_timers, id)}, id)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    # a process that died without closing its spans (killed, or a crash that
+    # skipped telemetry's :exception event) must not leave an owners row
+    :ets.delete(Tables.table(), pid)
+    {:noreply, %{state | monitors: Map.delete(state.monitors, pid)}}
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  defp process({:sightline, :start, id, pid, attrs}, state) do
     state = monitor(state, pid)
 
     state =
@@ -204,9 +241,7 @@ defmodule Sightline.Collector do
     {:noreply, bump(state, id)}
   end
 
-  def handle_info({:sightline, :stop, id, duration, status}, state) do
-    Shedder.handled()
-
+  defp process({:sightline, :stop, id, duration, status}, state) do
     state =
       case state.units do
         %{^id => unit} ->
@@ -223,32 +258,10 @@ defmodule Sightline.Collector do
     {:noreply, state}
   end
 
-  def handle_info({:sightline_log, id, ref}, state) do
-    case state.log_timers do
-      # only the latest timer of a unit counts; a cancelled one may already
-      # have been queued
-      %{^id => {_timer, ^ref}} ->
-        {:noreply, log_now(%{state | log_timers: Map.delete(state.log_timers, id)}, id)}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
-
-  def handle_info({:sightline, :query, owner, raw}, state) do
-    Shedder.handled()
+  defp process({:sightline, :query, owner, raw}, state) do
     {state, unit_id} = owner_unit(state, owner)
     {:noreply, state |> add_query(unit_id, raw) |> bump(unit_id)}
   end
-
-  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
-    # a process that died without closing its spans (killed, or a crash that
-    # skipped telemetry's :exception event) must not leave an owners row
-    :ets.delete(Tables.table(), pid)
-    {:noreply, %{state | monitors: Map.delete(state.monitors, pid)}}
-  end
-
-  def handle_info(_other, state), do: {:noreply, state}
 
   ## Units
 
@@ -484,11 +497,13 @@ defmodule Sightline.Collector do
 
   defp findings(%Unit{analysis: nil}, _state), do: []
 
-  defp findings(%Unit{analysis: acc}, state) do
-    Analysis.findings(acc, state.config.n_plus_one_threshold, fn acc, group ->
+  defp findings(%Unit{analysis: acc} = unit, state) do
+    acc
+    |> Analysis.findings(state.config.n_plus_one_threshold, fn acc, group ->
       # a group flagged after the threshold was lowered
       Analysis.hint(acc, group, state.schemas || Schemas.build())
     end)
+    |> Sightline.Ignore.mark(unit, state.config.ignore)
   end
 
   defp finalize(nil, _state), do: nil
@@ -522,7 +537,11 @@ defmodule Sightline.Collector do
   defp log_now(state, id) do
     with %{^id => %Unit{analysis: %Analysis{} = acc} = unit} <- state.units,
          new when new != [] <-
-           Enum.reject(findings(unit, state), &MapSet.member?(acc.logged, log_key(&1))) do
+           Enum.reject(
+             findings(unit, state),
+             # FR26: ignored findings are not logged
+             &(&1.ignored or MapSet.member?(acc.logged, log_key(&1)))
+           ) do
       for finding <- new, do: Logger.warning("Sightline: " <> Format.finding(finding, unit))
       logged = Enum.reduce(new, acc.logged, &MapSet.put(&2, log_key(&1)))
       put_in(state.units[id], %{unit | analysis: %{acc | logged: logged}})

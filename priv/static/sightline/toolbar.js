@@ -59,6 +59,10 @@
     ".site a { color: var(--accent); }",
     ".site button { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; margin-left: 6px; }",
     "details > summary { padding: 2px 8px 6px; color: var(--muted); }",
+    ".finding.ignored { background: var(--bg2); color: var(--muted); }",
+    ".row.n-plus-one.ignored { border-color: var(--line); }",
+    ".row.n-plus-one.ignored .count { color: var(--muted); }",
+    ".tag { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); }",
     ".dup { color: var(--bad-fg); background: var(--bad-bg); border-radius: 4px; padding: 0 4px; }",
     ".error { color: var(--bad-fg); }"
   ].join("\n");
@@ -328,7 +332,8 @@
       (unit.dropped_queries ? " · " + unit.dropped_queries + " not kept" : "") }));
 
     unit.findings.forEach(function (finding) {
-      self.detail.appendChild(el("p", { className: "finding", "data-type": finding.type, text: finding.text }));
+      self.detail.appendChild(el("p", { className: finding.ignored ? "finding ignored" : "finding",
+        "data-type": finding.type, text: (finding.ignored ? "Ignored: " : "") + finding.text }));
     });
 
     var list = el("ol", { className: "rows" });
@@ -341,12 +346,13 @@
   SightlineToolbar.prototype.groupRow = function (row) {
     var self = this;
     var inner = el("ol", null, row.queries.map(function (query) { return el("li", null, [self.queryRow(query)]); }));
-    return el("div", { className: "row n-plus-one" }, [
+    return el("div", { className: row.ignored ? "row n-plus-one ignored" : "row n-plus-one" }, [
       el("div", { className: "meta" }, [
         el("span", { className: "count", text: "× " + row.count }),
         el("span", { text: "N+1 on " + (row.source || "?") }),
         el("span", { className: "num", text: "DB " + ms(row.total_us) }),
-        el("span", { text: "Fix: " + row.hint })
+        el("span", { text: "Fix: " + row.hint }),
+        row.ignored ? el("span", { className: "tag", text: "ignored" }) : null
       ]),
       el("pre", { text: row.sql }),
       this.site(row.call_site),

@@ -35,8 +35,9 @@ defmodule Sightline.Assertions do
   ## Options
 
     * `:repos` - the repos to watch. Default: every repo running under a name.
-    * `:n_plus_one_threshold`, `:otp_apps`, `:skip_modules` - as in
-      `Sightline.Config`. `:otp_apps` defaults to the applications of the
+    * `:n_plus_one_threshold`, `:otp_apps`, `:skip_modules`, `:ignore` - as
+      in `Sightline.Config`. An N+1 that matches the `:ignore` rules does not
+      fail `refute_n_plus_one/2` (FR26). `:otp_apps` defaults to the applications of the
       repos that ran queries.
 
   Options not given here are read from the application environment, as for
@@ -87,6 +88,7 @@ defmodule Sightline.Assertions do
       for unit <- run.units,
           finding <- unit.findings,
           finding.type == :n_plus_one,
+          not finding.ignored,
           do: {unit, finding}
 
     if found != [] do
@@ -147,10 +149,12 @@ defmodule Sightline.Assertions do
           attrs: Map.get(units, unit_id) || unit_attrs(unit_id),
           queries: unit_queries,
           findings:
-            Analysis.analyze(unit_queries,
+            unit_queries
+            |> Analysis.analyze(
               n_plus_one_threshold: config.n_plus_one_threshold,
               schemas: schemas
             )
+            |> Sightline.Ignore.mark(Map.get(units, unit_id) || %{}, config.ignore)
         }
       end)
       |> Enum.sort_by(&hd(&1.queries).seq)

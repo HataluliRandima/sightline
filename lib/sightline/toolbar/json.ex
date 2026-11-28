@@ -30,8 +30,10 @@ defmodule Sightline.Toolbar.JSON do
   ## Summary (FR17, FR18)
 
   def summary(%Unit{} = unit) do
-    n_plus_one = Enum.count(unit.findings, &(&1.type == :n_plus_one))
-    duplicates = Enum.count(unit.findings, &(&1.type == :duplicate))
+    # FR26: ignored findings are not counted in the badge
+    shown = Enum.reject(unit.findings, & &1.ignored)
+    n_plus_one = Enum.count(shown, &(&1.type == :n_plus_one))
+    duplicates = Enum.count(shown, &(&1.type == :duplicate))
 
     %{
       id: id(unit.id),
@@ -49,7 +51,8 @@ defmodule Sightline.Toolbar.JSON do
       started_at: unit.started_at,
       n_plus_one: n_plus_one,
       duplicates: duplicates,
-      warnings: n_plus_one + duplicates
+      warnings: n_plus_one + duplicates,
+      ignored: length(unit.findings) - length(shown)
     }
   end
 
@@ -96,6 +99,7 @@ defmodule Sightline.Toolbar.JSON do
 
     %{
       type: "n_plus_one",
+      ignored: finding.ignored,
       count: finding.count,
       kept: length(group),
       sql: Sightline.Toolbar.SQL.format(first.sql),
@@ -129,6 +133,7 @@ defmodule Sightline.Toolbar.JSON do
   defp finding(%Finding{} = f, unit, editor) do
     %{
       type: f.type,
+      ignored: f.ignored,
       count: f.count,
       source: f.source,
       text: Format.finding(f, unit),

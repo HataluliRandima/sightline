@@ -10,6 +10,9 @@ defmodule Sightline.Finding do
     * `:duplicate` (FR13) - the same read SQL with the same parameters run
       at least twice. `call_sites` lists where it ran from.
 
+  `ignored` is true when the finding matches the `:ignore` configuration
+  (FR26): it is left out of the toolbar's badge and the terminal warnings.
+
   `count` counts every run, including runs past the per-unit query cap
   (FR9). `sql` is the first run's SQL; `first_seq` orders findings by when
   their first query ran. `call_site` is `nil` when the query had none (the
@@ -49,7 +52,8 @@ defmodule Sightline.Finding do
           first_seq: non_neg_integer(),
           hint: hint() | nil,
           repeats: non_neg_integer(),
-          params_hash: non_neg_integer() | nil
+          params_hash: non_neg_integer() | nil,
+          ignored: boolean()
         }
 
   defstruct [
@@ -66,7 +70,9 @@ defmodule Sightline.Finding do
     call_sites: [],
     repeats: 0,
     # a duplicate's parameter hash (never the parameters, NFR5)
-    params_hash: nil
+    params_hash: nil,
+    # matched by the `:ignore` configuration (FR26)
+    ignored: false
   ]
 
   @doc "The suggested fix as one line, such as `preload(:comments) on Fixture.Post`."

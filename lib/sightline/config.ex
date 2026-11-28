@@ -23,6 +23,21 @@ defmodule Sightline.Config do
       at least 2.
     * `:log_findings` - log each N+1 and duplicate query to the terminal, once
       per unit of work (FR25). Default `true`.
+    * `:enabled` - in dev, attach when the application starts (FR1). Default
+      `true`. Outside dev, Sightline never attaches on its own (FR2).
+    * `:ignore` - findings to hide from the toolbar's badge and the terminal
+      warnings (FR26); they stay visible in the detail view. A keyword list
+      of rules:
+
+          ignore: [
+            call_site: MyApp.Legacy,                  # every call site in a module
+            call_site: {MyApp.Reports, :build},       # one function (any arity)
+            call_site: "lib/my_app/reports.ex:42",    # a file and line
+            call_site: "lib/my_app/reports.ex",       # a whole file
+            table: "audit_logs",
+            live_view: MyAppWeb.AdminLive
+          ]
+
     * `:background_idle_ms` - queries from processes outside any request or
       LiveView are grouped per process; a new group starts after this much
       idle time. Default 1,000.
@@ -38,7 +53,9 @@ defmodule Sightline.Config do
     skip_modules: [],
     background_idle_ms: 1_000,
     n_plus_one_threshold: 3,
-    log_findings: true
+    log_findings: true,
+    enabled: true,
+    ignore: []
   ]
 
   @type t :: %{
@@ -51,7 +68,9 @@ defmodule Sightline.Config do
           skip_modules: [module()],
           background_idle_ms: non_neg_integer(),
           n_plus_one_threshold: pos_integer(),
-          log_findings: boolean()
+          log_findings: boolean(),
+          enabled: boolean(),
+          ignore: Sightline.Ignore.rules()
         }
 
   @doc "Merges `opts` over the application environment and the defaults."
@@ -80,9 +99,12 @@ defmodule Sightline.Config do
             ":n_plus_one_threshold must be an integer of at least 2, got: #{inspect(threshold)}"
     end
 
-    unless is_boolean(config.log_findings) do
-      raise ArgumentError, ":log_findings must be a boolean, got: #{inspect(config.log_findings)}"
+    for key <- [:log_findings, :enabled], not is_boolean(Map.fetch!(config, key)) do
+      raise ArgumentError,
+            "#{inspect(key)} must be a boolean, got: #{inspect(Map.fetch!(config, key))}"
     end
+
+    Sightline.Ignore.validate!(config.ignore)
 
     config
   end

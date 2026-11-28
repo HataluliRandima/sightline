@@ -203,7 +203,8 @@ defmodule Sightline.Capture.Handlers do
     kind, reason -> failure(handler, kind, reason, __STACKTRACE__)
   end
 
-  defp failure(handler, kind, reason, stacktrace) do
+  @doc false
+  def failure(handler, kind, reason, stacktrace) do
     :counters.add(Tables.counters(), Tables.failures_slot(), 1)
 
     if :ets.insert_new(Tables.table(), {{:logged, handler}, true}) do
