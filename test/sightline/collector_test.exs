@@ -8,6 +8,8 @@ defmodule Sightline.CollectorTest do
   import Sightline.TestHelpers
 
   setup do
+    Sightline.TestHelpers.await_sightline()
+
     on_exit(fn ->
       Collector.configure(Config.build(), [])
       Collector.reset()

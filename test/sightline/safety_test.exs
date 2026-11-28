@@ -30,6 +30,8 @@ defmodule Sightline.SafetyTest do
   test "malformed metadata is caught, counted, logged once, and the handler stays attached" do
     ids = attached_ids()
     before = failures()
+    # "logged once" is per node: forget an earlier test's span failure
+    :ets.delete(Sightline.Capture.Tables.table(), {:logged, :span})
 
     log =
       capture_log(fn ->

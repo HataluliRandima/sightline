@@ -43,6 +43,11 @@ defmodule Sightline.Recorder do
   @doc "Starts a recording for the calling process."
   @spec start(keyword()) :: recording()
   def start(opts) do
+    # FR2: no handler outside dev and test, not even for an assertion
+    unless Sightline.Setup.attach_allowed?() do
+      raise "Sightline's assertions run in dev and test only, not in #{inspect(Sightline.Setup.env())}"
+    end
+
     config = Sightline.Config.build(opts)
     prefixes = Enum.map(repos(config), &Sightline.Capture.repo_prefix/1)
     table = :ets.new(:sightline_recording, [:ordered_set, :public])

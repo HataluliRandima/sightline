@@ -18,6 +18,8 @@ defmodule Fixture.Case do
   end
 
   setup tags do
+    Sightline.TestHelpers.await_sightline()
+
     owners =
       for repo <- [Fixture.Repo, Fixture.RepoNoStack],
           do:

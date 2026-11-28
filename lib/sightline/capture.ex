@@ -10,6 +10,15 @@ defmodule Sightline.Capture do
   @repo_init_id {Sightline, :repo_init}
 
   def attach(opts) do
+    if Sightline.Setup.attach_allowed?() do
+      do_attach(opts)
+    else
+      # FR2: never in prod, even when asked
+      {:error, :not_in_this_environment}
+    end
+  end
+
+  defp do_attach(opts) do
     config = Config.build(opts)
     detach()
     otp_apps = Enum.uniq(config.otp_apps || Enum.flat_map(config.repos, &app_of/1))

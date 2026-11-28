@@ -28,8 +28,12 @@ defmodule Sightline do
   @doc """
   Attaches the telemetry handlers. See `Sightline.Config` for `opts`.
   Calling it again replaces the previous attachment and configuration.
+
+  In dev, Sightline attaches on its own when it starts; call this to attach
+  with other options. Outside dev and test it attaches nothing and returns
+  `{:error, :not_in_this_environment}` (FR2).
   """
-  @spec attach(keyword()) :: :ok
+  @spec attach(keyword()) :: :ok | {:error, :not_in_this_environment}
   defdelegate attach(opts \\ []), to: Capture
 
   @doc "Detaches every Sightline telemetry handler."

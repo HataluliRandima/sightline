@@ -2,9 +2,10 @@ defmodule Sightline.Application do
   @moduledoc false
   use Application
 
-  # Only the collector and the tables it shares with the handlers start here.
-  # No telemetry handler is attached until Sightline.attach/1 is called;
-  # attaching automatically in dev only (FR2) is build-order step 5.
+  # The collector, the tables it shares with the handlers, and the test
+  # recorder start in every environment; they attach nothing themselves.
+  # Sightline.Setup then decides by environment (FR1, FR2): attach in dev,
+  # nothing in test (assertions attach their own), a warning elsewhere.
   @impl true
   def start(_type, _args) do
     children = [
@@ -15,6 +16,20 @@ defmodule Sightline.Application do
     ]
 
     # rest_for_one: the collector and the recorder use the tables
-    Supervisor.start_link(children, strategy: :rest_for_one, name: Sightline.Supervisor)
+    # FR3: Sightline restarts its own processes rather than give up. With
+    # the default intensity (3 restarts in 5 s) a burst of failures would
+    # stop the :sightline application; when an app runs it as a permanent
+    # application, that would stop the app too.
+    opts = [
+      strategy: :rest_for_one,
+      name: Sightline.Supervisor,
+      max_restarts: 100,
+      max_seconds: 10
+    ]
+
+    with {:ok, pid} <- Supervisor.start_link(children, opts) do
+      Sightline.Setup.run()
+      {:ok, pid}
+    end
   end
 end

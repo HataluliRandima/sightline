@@ -14,18 +14,21 @@ defmodule Sightline.CaptureCase do
     end
   end
 
-  setup do
+  setup tags do
+    Sightline.TestHelpers.await_sightline()
     :ok = Sightline.attach(repos: [Fixture.Repo, Fixture.RepoNoStack], otp_apps: [:sightline])
     Sightline.reset()
     failures_before = Sightline.stats().handler_failures
 
     on_exit(fn ->
       # handlers swallow their own errors (FR3); a test must not pass on top
-      # of a failing handler
+      # of a failing handler, unless it causes the failures on purpose
       failures = Sightline.stats().handler_failures - failures_before
       Sightline.detach()
       Sightline.reset()
-      if failures > 0, do: raise("#{failures} Sightline handler failure(s) during the test")
+
+      if failures > 0 and not Map.get(tags, :handler_failures_expected, false),
+        do: raise("#{failures} Sightline handler failure(s) during the test")
     end)
 
     :ok
