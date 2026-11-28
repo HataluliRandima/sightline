@@ -33,3 +33,6 @@ sightline-*.tar
 *.db-shm
 *.db-wal
 /_build_soak/
+
+# browser test packages (test/browser)
+/test/browser/node_modules/

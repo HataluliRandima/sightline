@@ -152,6 +152,47 @@ jobs:
       - run: mix deps.get
       - run: mix test --only soak
 
+  # FR17-FR20, FR22, NFR7: the toolbar in a real browser. The fixture app runs
+  # on Bandit with LiveView's own JavaScript; Playwright drives Chromium
+  # (test/browser). Node is test tooling only: users never need it (NFR6).
+  browser:
+    name: browser (Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: test/browser/package-lock.json
+
+      - name: Cache deps and _build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-browser-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            mix-browser-${{ runner.os }}-
+
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: mix deps.get
+      - run: npm ci
+        working-directory: test/browser
+      - run: npx playwright install --with-deps chromium
+        working-directory: test/browser
+      - run: mix test --only browser
+
   quality:
     name: format, docs, package
     runs-on: ubuntu-24.04

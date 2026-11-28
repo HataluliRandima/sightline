@@ -1,0 +1,9 @@
+{
+  "name": "sightline-browser-tests",
+  "private": true,
+  "description": "Browser tests for the Sightline toolbar (FR17-FR20, FR22, NFR7). Test tooling only: users never need Node (NFR6).",
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}
