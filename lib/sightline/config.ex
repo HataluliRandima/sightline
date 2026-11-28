@@ -18,6 +18,9 @@ defmodule Sightline.Config do
       for call sites (FR8). Default: the applications of the watched repos.
     * `:skip_modules` - module prefixes that never count as a call site, such
       as the app's own repo wrapper modules.
+    * `:n_plus_one_threshold` - runs of the same read query from the same
+      call site in one unit of work that make an N+1 (FR11). Default 3;
+      at least 2.
     * `:background_idle_ms` - queries from processes outside any request or
       LiveView are grouped per process; a new group starts after this much
       idle time. Default 1,000.
@@ -31,7 +34,8 @@ defmodule Sightline.Config do
     repos: [],
     otp_apps: nil,
     skip_modules: [],
-    background_idle_ms: 1_000
+    background_idle_ms: 1_000,
+    n_plus_one_threshold: 3
   ]
 
   @type t :: %{
@@ -42,7 +46,8 @@ defmodule Sightline.Config do
           repos: [module()],
           otp_apps: [atom()] | nil,
           skip_modules: [module()],
-          background_idle_ms: non_neg_integer()
+          background_idle_ms: non_neg_integer(),
+          n_plus_one_threshold: pos_integer()
         }
 
   @doc "Merges `opts` over the application environment and the defaults."
@@ -62,6 +67,13 @@ defmodule Sightline.Config do
       unless is_integer(value) and value > 0 do
         raise ArgumentError, "#{inspect(key)} must be a positive integer, got: #{inspect(value)}"
       end
+    end
+
+    threshold = config.n_plus_one_threshold
+
+    unless is_integer(threshold) and threshold >= 2 do
+      raise ArgumentError,
+            ":n_plus_one_threshold must be an integer of at least 2, got: #{inspect(threshold)}"
     end
 
     config

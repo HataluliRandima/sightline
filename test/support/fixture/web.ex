@@ -178,7 +178,8 @@ defmodule Fixture.PostsLive do
   end
 
   def handle_event("bulk_insert", _params, socket) do
-    # N6: inserts in a loop inside a transaction
+    # N6: inserts in a loop inside a transaction; writes are not analysed
+    # (spec decision, DESIGN.md section 6)
     {:ok, tags} =
       Repo.transaction(fn ->
         # sightline:N6
@@ -214,6 +215,18 @@ defmodule Fixture.PostsLive do
     # sightline:NO_STACK
     posts = Fixture.RepoNoStack.all(Post)
     {:noreply, assign(socket, result: length(posts))}
+  end
+
+  def handle_event("no_stack_loop", _params, socket) do
+    # P9: an N+1 through a repo without stacktrace: true. There is no call
+    # site, so its queries are grouped by fingerprint alone (FR11).
+    authors =
+      Enum.map(socket.assigns.posts, fn p ->
+        # sightline:P9
+        Fixture.RepoNoStack.get(Author, p.author_id)
+      end)
+
+    {:noreply, assign(socket, result: length(authors))}
   end
 
   @impl true

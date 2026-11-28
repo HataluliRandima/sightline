@@ -6,6 +6,12 @@ defmodule Sightline.Collector do
   # not a copy of small data (call-site resolution, time conversion) happens
   # here, outside the host processes (NFR3).
   #
+  # Each unit also carries running analysis tallies (Sightline.Analysis,
+  # FR11-FR13). Every query is tallied, including those past the per-unit
+  # cap; findings are read from the tallies when units are handed out. The
+  # FR12 hint of an N+1 is worked out once, when its group first reaches the
+  # threshold.
+  #
   # Messages (sent through Sightline.Capture.Shedder):
   #
   #   {:sightline, :start, id, pid, attrs}
@@ -17,7 +23,7 @@ defmodule Sightline.Collector do
 
   use GenServer
 
-  alias Sightline.{CallSite, Query, Unit}
+  alias Sightline.{Analysis, CallSite, Fingerprint, Query, Schemas, Unit}
   alias Sightline.Capture.{Shedder, Tables}
 
   defstruct units: %{},
@@ -31,7 +37,12 @@ defmodule Sightline.Collector do
             dropped_units: 0,
             dropped_queries: 0,
             orphan_queries: 0,
-            seq: 0
+            seq: 0,
+            # SQL => {statement, fingerprint}; cleared when full
+            fingerprints: %{},
+            # Sightline.Schemas index for FR12 hints, rebuilt when stale
+            schemas: nil,
+            schemas_at: nil
 
   ## API
 
@@ -83,7 +94,7 @@ defmodule Sightline.Collector do
       |> Enum.reverse()
       |> Enum.flat_map(fn id ->
         case state.units do
-          %{^id => unit} -> [finalize(unit)]
+          %{^id => unit} -> [finalize(unit, state)]
           _ -> []
         end
       end)
@@ -92,7 +103,7 @@ defmodule Sightline.Collector do
   end
 
   def handle_call({:unit, id}, _from, state) do
-    {:reply, state.units |> Map.get(id) |> finalize(), state}
+    {:reply, state.units |> Map.get(id) |> finalize(state), state}
   end
 
   def handle_call(:stats, _from, state) do
@@ -312,16 +323,19 @@ defmodule Sightline.Collector do
   defp add_query(state, unit_id, raw) do
     case state.units do
       %{^unit_id => unit} ->
-        total_us = to_us(raw.times[:total_time])
+        {query, state} = build_query(state, raw)
+        max = state.config.max_queries_per_unit
 
         unit = %{
           unit
           | query_count: unit.query_count + 1,
-            db_time_us: unit.db_time_us + (total_us || 0)
+            db_time_us: unit.db_time_us + (query.total_us || 0),
+            analysis: Analysis.add(unit.analysis || Analysis.new(), query, max)
         }
 
-        if length_ok?(unit, state.config.max_queries_per_unit) do
-          {query, state} = build_query(state, raw, total_us)
+        {unit, state} = maybe_hint(unit, query, state)
+
+        if length_ok?(unit, max) do
           put_in(state.units[unit_id], %{unit | queries: [query | unit.queries]})
         else
           state =
@@ -336,10 +350,46 @@ defmodule Sightline.Collector do
     end
   end
 
+  # FR12: when a query's group first reaches the N+1 threshold, work out its
+  # hint while the unit's tallies say which tables were read before it.
+  defp maybe_hint(%Unit{analysis: acc} = unit, %Query{statement: :read} = query, state) do
+    key = Analysis.group_key(query)
+
+    case Analysis.group(acc, key) do
+      %{count: count, hint: nil} = group when count >= state.config.n_plus_one_threshold ->
+        state = fresh_schemas(state)
+        hint = Analysis.hint(acc, group, state.schemas)
+        {%{unit | analysis: Analysis.put_hint(acc, key, hint)}, state}
+
+      _ ->
+        {unit, state}
+    end
+  end
+
+  defp maybe_hint(unit, _query, state), do: {unit, state}
+
+  # In dev, schemas load on first use and change on code reload, so the
+  # index is rebuilt when it is older than this. It is only needed when a
+  # new N+1 appears.
+  @schemas_max_age_ms 5_000
+
+  defp fresh_schemas(state) do
+    now = System.monotonic_time(:millisecond)
+
+    if state.schemas != nil and now - state.schemas_at < @schemas_max_age_ms do
+      state
+    else
+      %{state | schemas: Schemas.build(), schemas_at: now}
+    end
+  end
+
   defp length_ok?(%Unit{query_count: count, dropped_queries: dropped}, max),
     do: count - dropped <= max
 
-  defp build_query(state, raw, total_us) do
+  defp build_query(state, raw) do
+    total_us = to_us(raw.times[:total_time])
+    {{statement, fingerprint}, state} = classify(state, raw.sql)
+
     # The initial call names the code a child process (a Task) was started
     # with. In the unit's own process it does not: a LiveView sets it to its
     # mount/3, a request process to the web server's handler.
@@ -361,6 +411,8 @@ defmodule Sightline.Collector do
       decode_us: to_us(raw.times[:decode_time]),
       total_us: total_us,
       params_hash: raw.params_hash,
+      statement: statement,
+      fingerprint: fingerprint,
       pid: raw.pid,
       via: raw.via,
       call_site: call_site,
@@ -371,6 +423,21 @@ defmodule Sightline.Collector do
     {query, %{state | seq: state.seq + 1, call_site_ctx: ctx}}
   end
 
+  # Ecto caches its SQL, so the same strings come back again and again
+  @max_fingerprints 4_096
+
+  defp classify(state, sql) do
+    case state.fingerprints do
+      %{^sql => classified} ->
+        {classified, state}
+
+      cache ->
+        classified = {Fingerprint.statement(sql), Fingerprint.fingerprint(sql)}
+        cache = if map_size(cache) >= @max_fingerprints, do: %{}, else: cache
+        {classified, %{state | fingerprints: Map.put(cache, sql, classified)}}
+    end
+  end
+
   defp to_us(nil), do: nil
 
   defp to_us(native) when is_integer(native),
@@ -378,6 +445,21 @@ defmodule Sightline.Collector do
 
   defp to_us(_), do: nil
 
-  defp finalize(nil), do: nil
-  defp finalize(%Unit{} = unit), do: %{unit | queries: Enum.reverse(unit.queries)}
+  defp finalize(nil, _state), do: nil
+
+  defp finalize(%Unit{} = unit, state) do
+    findings =
+      case unit.analysis do
+        nil ->
+          []
+
+        acc ->
+          Analysis.findings(acc, state.config.n_plus_one_threshold, fn acc, group ->
+            # a group flagged after the threshold was lowered
+            Analysis.hint(acc, group, state.schemas || Schemas.build())
+          end)
+      end
+
+    %{unit | queries: Enum.reverse(unit.queries), findings: findings, analysis: nil}
+  end
 end

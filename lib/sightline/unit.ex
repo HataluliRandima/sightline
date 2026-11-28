@@ -14,6 +14,10 @@ defmodule Sightline.Unit do
   Units nest: a disconnected `mount` runs inside its `:request`, and
   LiveComponent updates run inside `:render`. `parent_id` points at the
   enclosing unit in the same process.
+
+  `findings` are the N+1 and duplicate queries found in the unit (FR11-FR13),
+  ordered by their first query; see `Sightline.Finding`. They cover every
+  query the unit ran, including those dropped past the per-unit cap.
   """
 
   @type kind ::
@@ -49,7 +53,8 @@ defmodule Sightline.Unit do
           queries: [Sightline.Query.t()],
           query_count: non_neg_integer(),
           dropped_queries: non_neg_integer(),
-          db_time_us: non_neg_integer()
+          db_time_us: non_neg_integer(),
+          findings: [Sightline.Finding.t()]
         }
 
   defstruct [
@@ -74,6 +79,10 @@ defmodule Sightline.Unit do
     queries: [],
     query_count: 0,
     dropped_queries: 0,
-    db_time_us: 0
+    db_time_us: 0,
+    findings: [],
+    # the collector's running tallies (Sightline.Analysis); nil in the
+    # units it hands out
+    analysis: nil
   ]
 end

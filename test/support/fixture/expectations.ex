@@ -10,15 +10,55 @@ defmodule Fixture.Expectations do
 
   @source Path.expand("web.ex", __DIR__)
 
+  # `hint` is the FR12 suggestion for an N+1: {kind, schema, association},
+  # or :uncertain. Post and Comment both belong_to Author, so a lookup by
+  # authors.id is only named when the unit read one of their tables first.
   @scenarios [
-    %{id: "P1", unit: :mount, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P2", unit: {:handle_event, "load_authors"}, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P3", unit: :lc_update, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P4", unit: :other, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P5", unit: {:handle_event, "stats"}, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P6", unit: :request, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P7", unit: :render, queries: 10, verdict: {:n_plus_one, 10}},
-    %{id: "P8", unit: {:lc_handle_event, "like"}, queries: 3, verdict: {:n_plus_one, 3}},
+    %{
+      id: "P1",
+      unit: :mount,
+      queries: 10,
+      verdict: {:n_plus_one, 10},
+      hint: {:preload, Fixture.Post, :comments}
+    },
+    %{
+      id: "P2",
+      unit: {:handle_event, "load_authors"},
+      queries: 10,
+      verdict: {:n_plus_one, 10},
+      hint: :uncertain
+    },
+    %{id: "P3", unit: :lc_update, queries: 10, verdict: {:n_plus_one, 10}, hint: :uncertain},
+    %{id: "P4", unit: :other, queries: 10, verdict: {:n_plus_one, 10}, hint: :uncertain},
+    %{
+      id: "P5",
+      unit: {:handle_event, "stats"},
+      queries: 10,
+      verdict: {:n_plus_one, 10},
+      hint: {:aggregate, Fixture.Post, :comments}
+    },
+    %{
+      id: "P6",
+      unit: :request,
+      queries: 10,
+      verdict: {:n_plus_one, 10},
+      hint: {:preload, Fixture.Post, :author}
+    },
+    %{id: "P7", unit: :render, queries: 10, verdict: {:n_plus_one, 10}, hint: :uncertain},
+    %{
+      id: "P8",
+      unit: {:lc_handle_event, "like"},
+      queries: 3,
+      verdict: {:n_plus_one, 3},
+      hint: {:preload, Fixture.Comment, :author}
+    },
+    %{
+      id: "P9",
+      unit: {:handle_event, "no_stack_loop"},
+      queries: 10,
+      verdict: {:n_plus_one, 10},
+      hint: :uncertain
+    },
     %{id: "N1", unit: :mount, queries: 2, verdict: :none},
     %{id: "N2", unit: {:handle_event, "preload_all"}, queries: 2, verdict: :none},
     %{id: "N3a", unit: :handle_params, queries: 1, verdict: :none},
@@ -27,9 +67,8 @@ defmodule Fixture.Expectations do
     %{id: "N4", unit: {:handle_event, "twice"}, queries: 2, verdict: :none},
     %{id: "N5a", unit: {:handle_event, "dup"}, queries: 1, verdict: {:duplicate, 2}},
     %{id: "N5b", unit: {:handle_event, "dup"}, queries: 1, verdict: {:duplicate, 2}},
-    # inserts in a loop: whether writes count as N+1 is an open question for
-    # step 2 (reported to the spec owner)
-    %{id: "N6", unit: {:handle_event, "bulk_insert"}, queries: 5, verdict: :open_question},
+    # writes in a loop are not analysed (spec decision, DESIGN.md section 6)
+    %{id: "N6", unit: {:handle_event, "bulk_insert"}, queries: 5, verdict: :none},
     %{id: "X1", unit: {:handle_event, "save"}, queries: 1, verdict: :none}
   ]
 
