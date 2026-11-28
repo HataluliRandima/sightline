@@ -198,7 +198,97 @@ the child process's function without a line, or says no app frame was found."
 Raising `backtrace_depth` by default is not needed for the fixture's patterns.
 `skip_modules` lets apps mark their own wrapper modules.
 
-## 6. Known limitations (step 1)
+## 6. Analysis (step 2)
+
+FR11–FR13 run in the collector, never in the host processes (NFR3). Each unit
+keeps running tallies (`lib/sightline/analysis.ex`), updated as each query arrives;
+findings are read from them when units are handed out.
+
+```mermaid
+flowchart LR
+  Q[query from a handler] --> C[classify SQL: statement kind + fingerprint, cached per SQL string]
+  C -->|read| G["groups: {repo, fingerprint, call site} => count"]
+  C -->|read| D["duplicates: {repo, SQL, params hash} => count"]
+  C -->|write / transaction / other| X[not analysed]
+  G -->|count reaches threshold| H[FR12 hint, worked out once]
+  G --> F[findings]
+  D --> F
+```
+
+**Fingerprint (FR11).** One pass over the SQL text. String, number and
+boolean literals and every adapter's placeholders (`$1`, `?`, `?1`) become `?`.
+Quoted identifiers are kept. Comments are dropped and whitespace collapses.
+Then lists of placeholders collapse, so `IN (?,?,?)` matches `IN (?)`.
+Results are cached per SQL string, since Ecto reuses its SQL strings; the cache
+is cleared at 4,096 entries.
+
+**Counting.** Every query is tallied, including those past the per-unit query
+cap, so a 5,000-query loop is reported as 5,000 even though 1,000 queries are
+kept (FR9). Each tally map is capped at `max_queries_per_unit` keys, and
+anything past that is counted as `untracked`. The tallies stay in the
+collector; units handed out carry only the findings.
+
+### Spec decisions (2026-11-28)
+
+Decided with the spec owner and laid in the canonical doc as suggestions
+(FR11: `sg_b9g7kfdrpf`, FR13: `sg_h9inm7slyo`):
+
+1. **Reads only.** Only `SELECT` and `WITH` statements can be N+1s or
+   duplicates. Writes in a loop (fixture N6) are often intentional, for
+   example one changeset per row, and FR12's preload hint cannot fix them.
+   Transaction statements (`begin`, `commit`, savepoints) are queries in
+   Ecto's telemetry too, so without this rule every loop of
+   `Repo.transaction` would be flagged.
+2. **An N+1 absorbs its duplicates.** P2 looks up 3 authors 10 times: the 10
+   lookups are one N+1, and 7 of them also repeat an earlier lookup exactly.
+   A duplicate group whose runs all come from flagged N+1 groups is not
+   reported again; the N+1 finding counts those runs in `repeats`. A
+   duplicate that also runs from anywhere else is still reported.
+3. **No call site: group by fingerprint alone.** With no `stacktrace: true`,
+   or no app frame on the stack, the query's call site is `nil`, and those
+   queries are grouped by `{repo, fingerprint}`. The finding says the call
+   site is unknown (`call_site: nil` and the reason in `call_site_status`).
+   This keeps detection working out of the box, for example in tests, at the
+   cost of grouping repeats from different lines (pagination, N3). The fixture
+   covers this with P9.
+
+### FR12 hints
+
+For an N+1, Sightline reads the columns the `WHERE` clause compares with `=`
+or `IN`, resolves each column's table through the `FROM`/`JOIN` aliases, and
+looks them up in an index of every loaded schema's associations
+(`lib/sightline/schemas.ex`):
+
+| Association | Indexed by | Fixture example |
+| --- | --- | --- |
+| `has_many`, `has_one` | related table, related key column | `comments.post_id` → `Post.comments` (P1) |
+| `belongs_to` | related table, related key column (usually `id`) | `authors.id` → `Post.author`, `Comment.author` |
+| `many_to_many` | join table, owner join column | `posts_tags.post_id` → `Post.tags` |
+
+- **One candidate:** it is named, for example "`preload(:comments)` on
+  `Fixture.Post`".
+- **Several candidates:** a lookup by `authors.id` fits every schema that
+  belongs to `Author`. Sightline keeps the candidates whose own table was read
+  earlier in the same unit, because a loop walks rows loaded before it. If
+  exactly one is left, it is named: P6 reads `posts` and then each author, so
+  the hint is `Post.author`.
+- **Otherwise the match is uncertain:** the hint says "consider preloading"
+  and names none, as FR12 asks. The candidates are kept in the finding's data.
+  In the fixture this applies to P2, P3, P4, P7 and P9, whose units read only
+  `authors`.
+- **Repeated aggregates:** for a query such as `SELECT count(*) ... WHERE
+  post_id = ?` (P5), a preload is the wrong fix. The hint suggests loading the
+  association for every owner in one query grouped by the foreign key.
+  FR12 doesn't mention this case.
+
+The index covers loaded modules only (`:code.all_loaded/0`). In dev, a schema
+loads the first time it is used, and the parent schema of a loop has loaded
+its rows already. A hint is worked out once per N+1 group, when the group
+first reaches the threshold. The index is rebuilt at most every 5 seconds, so
+it follows code reloads. Modules that only look like schemas, and raise when
+asked, are skipped.
+
+## 7. Known limitations
 
 - **Pipeline exceptions.** If a router pipeline plug raises, Phoenix emits
   neither `:stop` nor `:exception` for `router_dispatch`. The request frame then
@@ -211,3 +301,10 @@ Raising `backtrace_depth` by default is not needed for the fixture's patterns.
 - **Units outlived by children.** A unit that has already been dropped (FR9)
   drops the late queries of its children too. They are counted as
   `orphan_queries`.
+- **Hints read the SQL text.** FR12 parses Ecto's generated SQL with regular
+  expressions. Hand-written SQL, fragments or unusual joins can leave the
+  match uncertain; they never produce an error.
+- **Ambiguous belongs_to.** When several schemas belong to the same table and
+  the unit read none or several of their tables first, the hint is
+  "consider preloading". Five of the nine planted N+1s in the fixture get
+  this hint (P2, P3, P4, P7, P9).
