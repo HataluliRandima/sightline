@@ -365,7 +365,127 @@ sequenceDiagram
   (`Ecto.Repo.all_running/0`, since Ecto 3.6.2). The app's own modules are
   the applications of the repos that ran queries. Both can be set as options.
 
-## 8. Known limitations
+## 8. Toolbar (step 4)
+
+```mermaid
+sequenceDiagram
+  participant B as browser
+  participant P as Sightline.Plug (endpoint, before the router)
+  participant C as collector
+  B->>P: GET /posts
+  P->>P: page id in conn.private; request unit gets it (router_dispatch)
+  P-->>B: HTML + <sightline-toolbar data-page> + toolbar.js before </body>
+  B->>P: GET /__sightline/events?page=..&sockets=<LiveView root ids>
+  loop every 200 ms
+    P->>C: changes(since, filter)
+    C-->>P: changed unit summaries
+    P-->>B: event: units
+  end
+  B->>P: GET /__sightline/units/<id> (on click)
+  P-->>B: queries in order, N+1 rows collapsed
+```
+
+### Which units belong to the page (FR17)
+
+The bar shows the request that rendered the page and every unit of the
+LiveViews on it.
+
+- **The request.** The plug gives each HTML page an id and puts it in
+  `conn.private`, before the router runs. The request unit copies it from the
+  `router_dispatch` metadata.
+- **The LiveViews.** Every unit of a LiveView carries the LiveView's
+  `socket.id`, which is the `id` of its root element in the page. Measured:
+  this holds for the disconnected mount, `handle_params`, `handle_event`,
+  `render`, LiveComponent `update` and `handle_event`, and "outside
+  callbacks" units. The toolbar reads the ids of the page's
+  `[data-phx-session]` elements and passes them to the stream. It watches
+  the DOM, and when live navigation changes those ids it reconnects with the
+  new ones.
+
+FR1 asks for an `on_mount` hook as well. Nothing in steps 1–4 needs one:
+the page and its LiveViews are linked without it. Step 5 should confirm
+this before the hook is added.
+
+### Transport (FR18)
+
+Server-Sent Events, served by the plug from the request process that asked
+for them (section 3).
+
+- **Polling, not subscribers.** That process asks the collector every
+  200 ms for the page's units that changed since the last answer. Each change
+  to a unit bumps a version counter in the collector, so an answer carries
+  only what changed. The collector keeps no subscriber list, and an open
+  toolbar costs one small call per poll.
+- **Closed connections.** A comment line every 15 s finds a closed
+  connection while nothing changes. The process ends on the first write that
+  fails.
+- **Summaries, then detail on demand.** The stream carries summaries only.
+  A unit's queries are fetched when it is opened (`/__sightline/units/<id>`).
+- **Measured.** In the browser tests, a new `handle_event` appears in the
+  timeline 188–194 ms after the click (FR18 allows 1 s). That was on Chrome
+  151 locally, on the run of 2026-11-28.
+
+### Detail view and editor links (FR19, FR20)
+
+- **Rows.** Queries appear in execution order. The queries of an N+1 collapse
+  into one row at the place of the first, marked with the N+1's count
+  ("× 10"). That count includes queries past the per-unit cap. The row
+  expands to the queries that were kept, and duplicates are marked on their
+  rows.
+- **SQL layout.** One clause per line, with `AND`/`OR` indented. Quoted text
+  is left alone.
+- **Editor links.** They use `PLUG_EDITOR` exactly as `Plug.Debugger` does:
+  `__FILE__` is the absolute path, `__RELATIVEFILE__` the path as compiled,
+  and `__LINE__` the line. The variable is read on each request. Without it,
+  each call site has a Copy button for `file:line`.
+
+### Isolation (FR22)
+
+- **CSS.** The toolbar renders in an open shadow root and adds no stylesheet
+  to the page.
+  - Found in the browser tests: a page rule such as
+    `* { font-family: ... !important }` still matches the host element, and
+    inherited properties (font, color, line height, letter spacing) flow into
+    the shadow root from there.
+  - So the host element only positions the toolbar, and a wrapper inside the
+    shadow root sets every inherited property itself.
+  - The tests compare the toolbar's computed styles under that kind of CSS
+    with the plain page's. They also compare the app's styles, boxes and
+    stylesheets with and without the toolbar.
+- **JavaScript.** The toolbar is a separate script that defines one custom
+  element and no globals. It uses its own `EventSource` and never touches the
+  app's LiveSocket. Every callback is guarded, so an error shows "toolbar
+  error" in the bar and goes no further.
+  - The tests check that the app's LiveView keeps working in two cases: with
+    a toolbar script that throws when it loads and later from a timer, and
+    with garbage on the toolbar's stream. In the second case the page records
+    no uncaught error at all.
+
+### Accessibility (NFR7)
+
+- **Keyboard.** Every control is a native button.
+  - The bar sets `aria-expanded`. Opening the panel moves focus to the newest
+    unit, and opening a unit moves it to Back.
+  - Escape closes the detail, then the panel, and returns focus to where it
+    came from.
+  - New units arriving do not take the focus away.
+- **Themes.** Light and dark follow `prefers-color-scheme`. The browser tests
+  measure the WCAG contrast of the bar, timeline, heading and badge text in
+  both themes, and require at least 4.5:1.
+
+### Browser tests
+
+They live in `test/sightline/browser_test.exs`, tagged `:browser` and
+excluded by default.
+
+- **Setup.** The test starts the fixture app on Bandit, with Phoenix's and
+  LiveView's own JavaScript and a real LiveSocket. It then runs one Playwright
+  check from `test/browser/toolbar.mjs` per ExUnit test.
+- **Node.** Node and Playwright are test tooling only, pinned in
+  `test/browser/package-lock.json`. CI installs the browser that matches.
+  Locally, `SIGHTLINE_CHROME` can point to an installed Chromium.
+
+## 9. Known limitations
 
 - **Pipeline exceptions.** If a router pipeline plug raises, Phoenix emits
   neither `:stop` nor `:exception` for `router_dispatch`. The request frame then
@@ -398,3 +518,15 @@ sequenceDiagram
   belongs to a test without an assertion running. That leaves an entry on
   its stack, which is popped by matching only, so it never misattributes a
   recorded query.
+- **Toolbar timeline.** It shows the units the collector still keeps (FR9).
+  It hides `render`, LiveComponent `update` and `handle_params` units that
+  ran no query, so the timeline is not flooded by renders. One stream event
+  carries at most 200 units.
+- **Pages with a strict Content Security Policy.** The toolbar's script is
+  served from the app's own origin and needs no inline script or style
+  outside its shadow root. A policy without `'self'` in `script-src` (for
+  example nonce-only with `'strict-dynamic'`) blocks it.
+- **CSS aimed at the toolbar's own element.** A page rule that targets
+  `sightline-toolbar` itself, or hides every element, can still hide the
+  toolbar. Isolation covers the page's general styles, not rules written
+  against the toolbar.

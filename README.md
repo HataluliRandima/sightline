@@ -7,8 +7,9 @@ LiveView event and flags N+1 queries with the exact line to fix, plus ExUnit
 assertions (`assert_max_queries`, `refute_n_plus_one`).
 
 > **Status: pre-release, under construction.** Query capture, N+1 and
-> duplicate detection, terminal warnings and the test assertions work. The
-> toolbar and one-line setup are not built yet. Not on Hex yet.
+> duplicate detection, terminal warnings, the test assertions and the toolbar
+> work. One-line setup and dev-only safety checks (build step 5) are not
+> built yet. Not on Hex yet.
 
 - Product spec: [SPEC.md](SPEC.md) (copy of the canonical spec)
 - Design decisions and evidence: [DESIGN.md](DESIGN.md)
@@ -50,6 +51,11 @@ scripts/db.sh up                  # Postgres and MySQL in Docker
 SIGHTLINE_DB=postgres mix test
 SIGHTLINE_DB=mysql mix test
 scripts/matrix.sh                 # every locally installed Elixir/OTP pairing
+
+# the toolbar in a real browser (Node is test tooling only)
+npm ci --prefix test/browser
+(cd test/browser && npx playwright install chromium)
+mix test --only browser           # SIGHTLINE_CHROME=/path/to/chrome to use your own
 ```
 
 Version pins for the compatibility matrix (NFR4): `SIGHTLINE_LV=0.20|1.0|1.1|1.2`,

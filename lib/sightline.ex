@@ -4,8 +4,9 @@ defmodule Sightline do
   event and flags N+1 queries with the line to fix.
 
   This version contains the capture engine (FR5–FR9), the analysis
-  (FR11–FR13), terminal warnings (FR25) and the test assertions (FR23, see
-  `Sightline.Assertions`). Every Ecto query is recorded and attached to the
+  (FR11–FR13), terminal warnings (FR25), the test assertions (FR23, see
+  `Sightline.Assertions`) and the toolbar (FR17–FR20, FR22, see
+  `Sightline.Plug`). Every Ecto query is recorded and attached to the
   unit of work that caused it, and each unit lists its N+1 and duplicate
   queries, with a suggested fix for each N+1. Each finding is also logged as
   one warning line. See `Sightline.Unit`, `Sightline.Query` and

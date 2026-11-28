@@ -21,3 +21,11 @@
   only the calling test's queries (also with `async: true`), find N+1s per
   unit of work, and list the queries with their call sites when they fail.
   Their telemetry handlers are attached only while an assertion runs.
+- Toolbar (FR17–FR20, FR22): `Sightline.Plug` puts a toolbar on every HTML
+  page. A collapsed bar shows the page's query count, DB time and warnings; a
+  live timeline lists its units of work as they happen; a detail view shows a
+  unit's queries in order with formatted SQL, timings, rows and call sites,
+  each N+1 collapsed into one row. Call sites open in the editor through
+  `PLUG_EDITOR`, or can be copied. The toolbar renders in a shadow DOM, uses
+  its own Server-Sent Events connection, and works from the keyboard in light
+  and dark themes.
