@@ -49,7 +49,12 @@ defmodule Fixture.Live do
     end
   end
 
-  # the test client's own check of the session failed
+  # the test client's own check of the session failed. The exit carries the
+  # raw Erlang error ({:badmatch, ...}); Elixir only turns it into a
+  # %MatchError{} when it formats it, so both forms are accepted.
+  defp clock_step?({:exited, {{{:badmatch, {:error, :invalid}}, _stack}, _call}}, _path),
+    do: true
+
   defp clock_step?({:exited, {{%MatchError{term: {:error, :invalid}}, _stack}, _call}}, _path),
     do: true
 
