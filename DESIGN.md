@@ -520,7 +520,7 @@ start has them, and boots it:
   A click on the LiveView's button shows its event with "× 5" and
   "preload(:comments) on Quickstart.Post". The app's own terminal logs the 3
   N+1 warnings with call sites. No `on_mount` hook is used, so FR1's hook is
-  proposed for removal (spec suggestion `sg_y3y9fg02sq`).
+  removed from FR1 (accepted into the spec, rev 42).
 - **Prod, with the dependency wrongly left in for every environment.** No
   handler is attached before or after `Sightline.attach([])`, which returns
   `{:error, :not_in_this_environment}`. The plug sets no page id and answers
