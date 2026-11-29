@@ -41,3 +41,6 @@
   pipeline raised is closed when the next request on its connection starts.
 - Guides on HexDocs: quick start, N+1 queries, duplicate queries, test
   assertions, configuration, known limitations.
+- `Sightline.Plug` checks whether Sightline is attached with a lookup
+  instead of listing every telemetry handler: 6–8 µs per request instead of
+  about 25 µs (NFR1, measured by `test/sightline/overhead_test.exs`).

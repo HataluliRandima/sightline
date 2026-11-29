@@ -59,8 +59,12 @@ defmodule Sightline.Capture do
     :ok
   end
 
+  # attach/1 writes the configuration before attaching and detach/0 erases
+  # it, so its presence says whether Sightline is attached. Sightline.Plug
+  # asks on every request: this is a lookup, where listing :telemetry's
+  # handlers cost about 20 µs (NFR1, test/sightline/overhead_test.exs).
   def attached? do
-    Enum.any?(:telemetry.list_handlers([]), &(&1.id == @spans_id))
+    :persistent_term.get({Sightline, :attach_config}, nil) != nil
   end
 
   @doc false
