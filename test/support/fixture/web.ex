@@ -53,7 +53,9 @@ defmodule Fixture.EndpointPlugs do
   @moduledoc false
   # The fixture endpoint's pipeline, shared by Fixture.Endpoint (tests
   # without a server) and Fixture.BrowserEndpoint (browser tests over HTTP).
-  defmacro __using__(_opts) do
+  defmacro __using__(opts) do
+    sightline? = Keyword.get(opts, :sightline, true)
+
     quote do
       @session_options [store: :cookie, key: "_fixture", signing_salt: "sightline-fx"]
 
@@ -68,8 +70,8 @@ defmodule Fixture.EndpointPlugs do
         from: {:phoenix_live_view, "priv/static"},
         only: ~w(phoenix_live_view.min.js)
 
-      # where an app puts it: before the router (FR1, step 5)
-      plug Sightline.Plug
+      # where an app puts it: before the router (FR1)
+      if unquote(sightline?), do: plug(Sightline.Plug)
 
       plug Plug.Session, @session_options
       plug Fixture.Router
@@ -81,6 +83,14 @@ defmodule Fixture.Endpoint do
   @moduledoc false
   use Phoenix.Endpoint, otp_app: :sightline
   use Fixture.EndpointPlugs
+end
+
+defmodule Fixture.PlainEndpoint do
+  @moduledoc false
+  # The same app without Sightline.Plug: the overhead benchmark's baseline
+  # for pages (NFR1)
+  use Phoenix.Endpoint, otp_app: :sightline
+  use Fixture.EndpointPlugs, sightline: false
 end
 
 defmodule Fixture.BrowserEndpoint do
