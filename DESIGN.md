@@ -574,21 +574,22 @@ this with a planted pipeline crash, and fails when the cleanup is turned off.
 
 Measured by `test/sightline/overhead_test.exs`. Raw results are in
 `bench/results/overhead_*.txt`, with a summary in `bench/results/README.md`.
-In the app's processes, Sightline costs about 5–7 µs per query, about 20 µs
-per LiveView event (two spans), and about 15 µs per page for the plug and the
-injection.
 
-- **Per query.** NFR1's 50 µs budget is met with a wide margin.
-- **5% of server time.** Met for pages and for events of a few
-  milliseconds. Missed by the fixture's 1-query event on SQLite (9%, 280 µs of
-  server time). A fixed cost per event cannot fit 5% of an event shorter than
-  about 400 µs, so whether that matters depends on what "typical" means in
-  NFR1, which is a question for the spec owner.
-- **End to end.** On the development machine, which was busy, the slowdown
-  measured end to end is larger than these costs (up to 8–10% on Postgres). The
-  likely cause is CPU taken by the collector, which spends 16–66 µs per query
-  message. That needs a quiet machine to confirm, and a cheaper collector to
-  fix.
+- **In the app's processes.** About 6–12 µs per query, about 22 µs per
+  LiveView event (two spans), and about 15–18 µs per page for the plug and
+  the toolbar's injection. NFR1's 50 µs per query is met with a wide margin.
+- **5% of server time.** Met for pages and for events of a few milliseconds.
+  On a quiet run, the fixture's 1-query event on SQLite (280 µs of server
+  time) came to 9%. A fixed cost per event cannot fit 5% of an event shorter
+  than about 400 µs, so whether that matters depends on what "typical" means
+  in NFR1, which is a question for the spec owner.
+- **In the collector's own process.** 9–13 µs of CPU per query message,
+  down from 20–27 µs: call-site resolution caches, per module, whether the
+  module is the app's own, and per-query work is no longer repeated.
+- **End to end.** On the busy development machine, the slowdown measured end
+  to end is larger than the costs in the app's processes, and varies widely.
+  These runs cannot tell the collector's CPU apart from the machine's noise.
+  That needs a quiet machine.
 
 ## 10. Known limitations
 

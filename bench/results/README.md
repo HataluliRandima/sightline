@@ -47,56 +47,71 @@ Produced by `test/sightline/overhead_test.exs` (its moduledoc has the method
 and the commands). NFR1: under 50 µs per query, and under 5% of a typical page
 or event's server time, in dev.
 
-| File | Database | What it shows |
+| File | Database | Conditions |
 | --- | --- | --- |
-| `overhead_sqlite_otp26.txt` | SQLite | the measurement |
-| `overhead_sqlite_aa_otp26.txt` | SQLite | A/A run: Sightline detached in both arms, the noise floor of the end-to-end rows |
-| `overhead_postgres_otp26.txt` | Postgres 16 (Docker) | the measurement |
+| `overhead_sqlite_otp26.txt` | SQLite | load average 5–7 (the editor's language servers were recompiling) |
+| `overhead_sqlite_aa_otp26.txt` | SQLite | A/A run: Sightline detached in both arms; the noise floor of the end-to-end rows (taken before the collector was made cheaper, which a detached run does not involve) |
+| `overhead_postgres_otp26.txt` | Postgres 16 (Docker) | load average 3–8 |
 
 **In the app's processes**, measured directly in tight loops on real data
-(medians, both databases):
+(medians of the two runs):
 
 | Cost | µs |
 | --- | --- |
-| query handler, per query | 5.2–6.7 |
-| span handlers, per LiveView event (two spans) | 18–21 |
-| `Sightline.Plug.call`, per request | 6–8 |
-| toolbar injection, per page | 7–14 |
+| query handler, per query | 6–12 |
+| span handlers, per LiveView event (two spans) | 22 |
+| `Sightline.Plug.call`, per request | 7–10 |
+| toolbar injection, per page | 8 |
 
-The NFR1 verdict from those costs:
+**The NFR1 verdict from those costs.** Every scenario meets it in both files.
+This needs a caveat: the machine was busy during these runs, which made the
+server's own times two to three times longer than on a quieter run of the
+same benchmark. On that quieter SQLite run, the 1-query `save` event took
+280 µs of server time, and Sightline's 26 µs for it came to 9.2%, missing the
+budget. A fixed cost per event (about 20 µs for the two spans) cannot fit 5%
+of an event shorter than about 400 µs. That is a question about what
+"typical" means in NFR1, for the spec owner.
 
-| Scenario | SQLite | Postgres |
+**In the collector's own process** (NFR3: off the app's processes): CPU per
+query message, measured by queuing 1,000 real query messages while it is
+suspended and timing how long it takes to handle them.
+
+| Version | Reductions per message | µs per message (median) |
 | --- | --- | --- |
-| per query (50 µs) | 5.2 µs | 6.7 µs |
-| page: `GET /posts` | 4.5% | 2.2% |
-| event: `save`, 1 query | **9.2% (misses)**, 280 µs server time | 1.9% |
-| event: `preload_all`, 2 queries | 1.7% | 0.8% |
-| event: `load_authors`, an N+1 of 10 queries | 2.5% | 0.5% |
+| before | 377 | 20–27 |
+| after | 153 | 9–13 |
 
-Sightline's cost per LiveView event is fixed (about 20 µs for the two spans),
-so the 5% budget fails for events shorter than about 400 µs. The fixture's
-1-query event on SQLite takes 200–500 µs.
+The changes, each measured in reductions (the BEAM's count of work, which
+does not depend on the machine's load) because wall time was too noisy to
+compare them one by one:
 
-**End to end** (paired batches, detached and attached), the slowdown is larger
-than those costs: on SQLite the page is 650 µs slower and the 10-query event
-990 µs slower, against A/A noise floors of 140 and 215 µs. On Postgres it is
-8–10% of server time, with an interquartile range that reaches below zero.
-The likely cause is the collector, which spends 16–66 µs of CPU per query
-message (measured by draining a queued batch) on a machine that was busy:
-load average 3–7, with the editor's language servers recompiling. That cost
-falls outside the app's processes, as NFR3 asks, but it still takes CPU from
-them when there is little to spare.
+- Call sites: whether a module counts as the app's own code is worked out
+  once per module and cached. Before, every frame of every query turned the
+  module name into a string and compared it with the skip prefixes and the
+  app's applications. 377 down to 177 reductions.
+- The N+1 group key is computed once per query instead of three times, and
+  times are converted with the `:erlang` built-in instead of
+  `System.convert_time_unit/3`, which normalises its units first. 177 down
+  to 153 reductions.
+
+**End to end** (paired batches, detached and attached), the slowdown is
+larger than the costs in the app's processes and varies widely. On the
+busy machine it was 0.7 ms for a page and up to 1.7 ms for the 10-query
+event on SQLite, and 8–15% of server time on Postgres, with interquartile
+ranges that reach below zero. Together with an A/A noise floor of about
+±200 µs per event, these runs cannot say how much of the slowdown is the
+collector's CPU and how much is the machine.
 
 **Found while building the benchmark:**
 
-- `Sightline.attached?/0`, called by the plug on every request, listed
-  every `:telemetry` handler: about 20 µs per request. It is now a
-  `:persistent_term` lookup (0.1 µs); the plug costs 6–8 µs per request.
-- Switching handlers between batches has a cost an app never pays.
-  `:telemetry` keeps its handler table in a `:persistent_term`, and so does
-  `Sightline.attach/1` for its configuration. Each change makes the runtime
-  schedule garbage collection across every process, and the batch after a
-  switch took up to three times as long. The benchmark therefore attaches
-  once and switches a gate (an `:atomics` flag) around Sightline's handlers.
-- Running the collector at low process priority was tried. It made no
+- `Sightline.attached?/0`, called by the plug on every request, listed every
+  `:telemetry` handler: about 20 µs per request. It is now a
+  `:persistent_term` lookup (0.1 µs).
+- Switching handlers between batches has a cost an app never pays:
+  `:telemetry` keeps its handler table in a `:persistent_term`, and each
+  change makes the runtime schedule garbage collection across every process
+  (the batch after a switch took up to three times as long). The benchmark
+  attaches once and switches a gate (an `:atomics` flag) around Sightline's
+  handlers.
+- Running the collector at low process priority was tried, made no
   difference beyond the noise, and was not kept.

@@ -240,6 +240,25 @@ defmodule Sightline.OverheadTest do
     direct(fn -> per_op(n(2_000), fn -> Sightline.Plug.inject(page, "pageid") end) end)
   end
 
+  # The collector's own CPU per query message (outside the app's processes,
+  # NFR3): queue a batch of real query messages while it is suspended, then
+  # time how long it takes to handle them. :sys.get_state/1 returns once every
+  # message queued before it has been handled.
+  defp collector_per_message do
+    author = hd(Repo.all(Author))
+    collector = Process.whereis(Sightline.Collector)
+    count = n(1_000)
+
+    direct(fn ->
+      drain()
+      Sightline.reset()
+      :sys.suspend(collector)
+      for _ <- 1..count, do: Repo.get(Author, author.id)
+      {us, _} = :timer.tc(fn -> :sys.resume(collector) && :sys.get_state(collector, 60_000) end)
+      us / count
+    end)
+  end
+
   defp handler_only do
     {measurements, metadata} = real_query_event()
     assert metadata.source == "authors"
@@ -424,6 +443,7 @@ defmodule Sightline.OverheadTest do
     spans = span_handlers(conn, post)
     plug = plug_call()
     inject = injection(conn)
+    collector = collector_per_message()
 
     # end to end, paired
     query = real_query(Repo)
@@ -475,6 +495,9 @@ defmodule Sightline.OverheadTest do
     #{row("span handlers, per LiveView event (2 spans)", spans)}
     #{direct_row("Sightline.Plug.call, per request", plug)}
     #{direct_row("toolbar injection, per page (#{div(Process.get(:page_bytes), 1024)} KB page)", inject)}
+
+    == What the collector does, in its own process (NFR3), per query message
+    #{direct_row("collector CPU per query message", collector)}
 
     == NFR1 from those costs                 host overhead µs   server time µs     share   verdict
     #{budget_row("per query: under 50 µs", per_query, 50, 100)}

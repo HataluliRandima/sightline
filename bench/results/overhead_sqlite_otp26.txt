@@ -1,30 +1,33 @@
 Sightline overhead benchmark (NFR1)
 date: 2026-11-29  elixir: 1.17.0  otp: 26  schedulers: 12  db: sqlite
-pairs: 40  scale: 1.0  load average before: 3.84 4.01 3.79  after: 4.54 4.18 3.85
+pairs: 40  scale: 1.0  load average before: 6.67 4.94 3.21  after: 5.34 4.94 3.35
 produced by test/sightline/overhead_test.exs (its moduledoc has the method)
 
 µs per operation                                       -- detached --        -- attached --        ---- overhead (paired) ----
                                                           median       IQR      median       IQR         p25    median       p75
 
 == What Sightline does in the app's processes, measured directly
-query handler, per query (real Ecto event, 8 frames)         0.7       0.4         6.3       2.8        +4.1      +5.2      +6.7
-span handlers, per LiveView event (2 spans)                  4.6       3.4        25.1       7.1       +15.8     +20.5     +22.5
-Sightline.Plug.call, per request                                                   8.3       3.9        +6.5      +8.3     +10.4
-toolbar injection, per page (1 KB page)                                           14.3       6.9        +9.7     +14.3     +16.7
+query handler, per query (real Ecto event, 8 frames)         0.8       0.3         7.3       4.2        +4.8      +6.3      +8.8
+span handlers, per LiveView event (2 spans)                  6.0       3.5        29.0      10.3       +18.9     +21.9     +25.2
+Sightline.Plug.call, per request                                                   6.9       3.0        +5.6      +6.9      +8.6
+toolbar injection, per page (1 KB page)                                            7.7       2.1        +6.6      +7.7      +8.8
+
+== What the collector does, in its own process (NFR3), per query message
+collector CPU per query message                                                   10.9       7.3        +7.7     +10.9     +15.0
 
 == NFR1 from those costs                 host overhead µs   server time µs     share   verdict
-per query: under 50 µs                                 5.2             50     10.34%   meets
-page: GET /posts (1 query)                             68.6           1514      4.53%   meets
-event: save (1 query)                                  25.6            280      9.17%   MISSES
-event: preload_all (2 queries)                         30.8           1815      1.70%   meets
-event: load_authors (an N+1 of 10 queries)             72.2           2861      2.52%   meets
+per query: under 50 µs                                 6.3             50     12.70%   meets
+page: GET /posts (1 query)                             64.7           2247      2.88%   meets
+event: save (1 query)                                  28.2            737      3.83%   meets
+event: preload_all (2 queries)                         34.6           3557      0.97%   meets
+event: load_authors (an N+1 of 10 queries)             85.4          11733      0.73%   meets
 
 == End to end, paired (includes CPU taken by the collector and the
 == machine's noise; BENCH_AA=1 shows the noise floor)
-real query: Repo.get, stacktrace: true                     177.9      80.1       211.7     101.5        +6.7     +44.2     +90.8
-real query: Repo.get, stacktrace: false                    212.7     156.0       255.2     161.6       -34.8     +18.6     +90.2
-Ecto's stacktrace: false -> true (detached, not Sightl     192.6      69.0       241.9     100.2       -15.9     +30.7    +108.8
-page: GET /posts (dead render, 1 query, toolbar)          1513.8    1469.0      2180.4    1507.4      +212.1    +650.6   +1233.7   42.97% of 1514 µs server time
-event: save (1 query)                                      291.4     277.4       410.3     284.1       +21.6    +125.0    +218.1   44.66% of 280 µs server time
-event: preload_all (2 queries in preloader tasks)         1880.3     665.5      2485.3     671.0       -43.1    +464.7    +837.2   25.60% of 1815 µs server time
-event: load_authors (an N+1 of 10 queries)                4713.7    3431.9      6469.5    2828.3      +193.1    +991.6   +3028.3   34.66% of 2861 µs server time
+real query: Repo.get, stacktrace: true                     304.6     264.6       418.7     159.9       +31.4     +96.4    +162.1
+real query: Repo.get, stacktrace: false                    349.9     209.4       505.8     273.8       -32.6    +132.1    +224.1
+Ecto's stacktrace: false -> true (detached, not Sightl     460.3     374.4       438.7     322.4      -184.4     +38.4    +178.1
+page: GET /posts (dead render, 1 query, toolbar)          2246.5    1500.3      3225.4    1259.8      +231.9    +727.3   +1110.3   32.37% of 2247 µs server time
+event: save (1 query)                                     1471.8     971.8      1844.3    1089.7      -167.8    +183.8    +828.6   24.94% of 737 µs server time
+event: preload_all (2 queries in preloader tasks)         3081.4    1451.0      3362.7    1890.4      -505.0    +386.9    +997.2   10.88% of 3557 µs server time
+event: load_authors (an N+1 of 10 queries)                6144.2    5016.3      7470.5    8473.2      +177.6   +1699.1   +4515.0   14.48% of 11733 µs server time
