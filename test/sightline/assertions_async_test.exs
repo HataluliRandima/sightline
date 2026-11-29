@@ -24,7 +24,11 @@ defmodule Sightline.AssertionsAsyncTest do
       for _ <- 1..rounds do
         # dead mount (1) + connected mount (MOUNT + P1's 10); live/2 runs twice
         # inside exactly/2, so the view of the first run is kept
-        {:ok, view, _html} = exactly(12, fn -> live(conn, "/posts") end)
+        # a dead render whose token the clock invalidated is retried as a
+        # whole, so a retry never adds to a count (Fixture.Live)
+        {:ok, view, _html} =
+          Fixture.Live.retry("/posts", fn -> exactly(12, fn -> live(conn, "/posts") end) end)
+
         exactly(10, fn -> render_click(view, "load_authors", %{}) end)
         exactly(10, fn -> render_click(view, "stats", %{}) end)
         exactly(2, fn -> render_click(view, "preload_all", %{}) end)

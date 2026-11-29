@@ -12,7 +12,9 @@ defmodule Fixture.Case do
   using do
     quote do
       import Phoenix.ConnTest
-      import Phoenix.LiveViewTest
+      # live/2 retried after a clock step (Fixture.Live)
+      import Phoenix.LiveViewTest, except: [live: 2]
+      import Fixture.Live
       @endpoint Fixture.Endpoint
     end
   end

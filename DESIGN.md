@@ -402,8 +402,8 @@ LiveViews on it.
   the DOM, and when live navigation changes those ids it reconnects with the
   new ones.
 
-FR1 asks for an `on_mount` hook as well. Nothing in steps 1–5 needs one
-(step 5's quick-start test confirms it, section 9):
+FR1 used to ask for an `on_mount` hook as well. Nothing needs one (step 5's
+quick-start test confirms it, section 9), and it was removed from the spec:
 the page and its LiveViews are linked without it. Step 5 should confirm
 this before the hook is added.
 
@@ -617,3 +617,24 @@ this with a planted pipeline crash, and fails when the cleanup is turned off.
   `sightline-toolbar` itself, or hides every element, can still hide the
   toolbar. Isolation covers the page's general styles, not rules written
   against the toolbar.
+- **A clock that steps back breaks LiveView tests (test suite only).** On
+  the development machine (WSL2), the OS wall clock was measured stepping
+  back by about 1.3 s twice a minute (`System.os_time/1` sampled for 60 s:
+  2 backward steps of 1.29 s). Plug.Crypto signs LiveView's session tokens
+  with that clock and rejects a token signed "in the future" as `:invalid`
+  (the private `validate_age` in `deps/plug_crypto/lib/plug/crypto.ex`).
+  - **Symptom.** A `live/2` whose dead render was signed just before a step
+    fails its own session check: the test client crashes in `put_view` on
+    `{:error, :invalid}`, or the join is refused as stale and the client
+    follows a redirect to the same page.
+  - **How it was found.** It showed up in about 1 run in 15–30, at the end of
+    step 4 as well as after step 5, with or without Sightline attached.
+  - **Evidence.**
+    - A known-good token verified 400,000 times concurrently never failed.
+    - When it failed, two test modules failed at the same moment, and both
+      their tokens stayed invalid on re-verification for a while, as expected
+      while the clock is behind their signing time.
+  - **Fix.** Sightline's own tests use `Fixture.Live.live/2`. It retries
+    exactly these two outcomes, at most twice, and prints a line for each
+    retry. Sightline itself is not involved. A real browser recovers on its
+    own, because LiveView's JavaScript reloads a stale page.
