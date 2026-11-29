@@ -245,7 +245,7 @@ defmodule Sightline.Collector do
     state =
       case state.units do
         %{^id => unit} ->
-          duration_us = System.convert_time_unit(duration, :native, :microsecond)
+          duration_us = :erlang.convert_time_unit(duration, :native, :microsecond)
 
           put_in(state.units[id], %{unit | status: status, duration_us: duration_us})
           |> log_now(id)

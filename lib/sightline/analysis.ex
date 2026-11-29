@@ -64,10 +64,12 @@ defmodule Sightline.Analysis do
 
   @spec add(t(), Query.t(), pos_integer()) :: t()
   def add(%__MODULE__{} = acc, %Query{statement: :read} = query, max_keys) do
+    key = group_key(query)
+
     acc
     |> track_source(query, max_keys)
-    |> add_group(query, max_keys)
-    |> add_duplicate(query, max_keys)
+    |> add_group(query, key, max_keys)
+    |> add_duplicate(query, key, max_keys)
   end
 
   def add(%__MODULE__{} = acc, %Query{}, _max_keys), do: acc
@@ -82,9 +84,7 @@ defmodule Sightline.Analysis do
 
   defp track_source(acc, _query, _max_keys), do: acc
 
-  defp add_group(acc, query, max_keys) do
-    key = group_key(query)
-
+  defp add_group(acc, query, key, max_keys) do
     case acc.groups do
       %{^key => group} ->
         %{acc | groups: Map.put(acc.groups, key, %{group | count: group.count + 1})}
@@ -98,9 +98,8 @@ defmodule Sightline.Analysis do
     end
   end
 
-  defp add_duplicate(acc, query, max_keys) do
+  defp add_duplicate(acc, query, group_key, max_keys) do
     key = {query.repo, query.sql, query.params_hash}
-    group_key = group_key(query)
 
     case acc.duplicates do
       %{^key => dup} ->

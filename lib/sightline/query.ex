@@ -116,8 +116,10 @@ defmodule Sightline.Query do
     {query, ctx}
   end
 
+  # the :erlang built-in: System.convert_time_unit/3 normalises its units
+  # first, which showed in the collector's profile (four calls per query)
   defp to_us(native) when is_integer(native),
-    do: System.convert_time_unit(native, :native, :microsecond)
+    do: :erlang.convert_time_unit(native, :native, :microsecond)
 
   defp to_us(_), do: nil
 end

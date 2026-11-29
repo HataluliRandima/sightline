@@ -13,7 +13,7 @@ defmodule Sightline.CallSite do
           otp_apps: MapSet.t(atom()),
           skip: [String.t()],
           skip_exact: MapSet.t(module()),
-          apps: %{module() => atom() | nil}
+          verdicts: %{module() => boolean()}
         }
 
   @spec new_ctx([atom()], [module()]) :: ctx()
@@ -22,7 +22,7 @@ defmodule Sightline.CallSite do
       otp_apps: MapSet.new(otp_apps),
       skip: ["Elixir.Sightline." | Enum.map(skip_modules, &(Atom.to_string(&1) <> "."))],
       skip_exact: MapSet.new(skip_modules),
-      apps: %{}
+      verdicts: %{}
     }
   end
 
@@ -74,12 +74,18 @@ defmodule Sightline.CallSite do
 
   defp app_module?(repo, repo, ctx), do: {false, ctx}
 
-  defp app_module?(mod, _repo, ctx) do
-    if skipped?(mod, ctx) do
-      {false, ctx}
-    else
-      {app, ctx} = app_of(mod, ctx)
-      {app != nil and MapSet.member?(ctx.otp_apps, app), ctx}
+  # The answer for a module never changes while the configuration does not:
+  # it is worked out once per module and cached. Every frame of every query
+  # asks, so this keeps the skip prefixes and the application lookup off the
+  # per-query path (NFR1, NFR3).
+  defp app_module?(mod, _repo, %{verdicts: verdicts} = ctx) do
+    case verdicts do
+      %{^mod => verdict} ->
+        {verdict, ctx}
+
+      _ ->
+        verdict = not skipped?(mod, ctx) and MapSet.member?(ctx.otp_apps, app_of(mod))
+        {verdict, %{ctx | verdicts: Map.put(verdicts, mod, verdict)}}
     end
   end
 
@@ -91,19 +97,10 @@ defmodule Sightline.CallSite do
       )
   end
 
-  defp app_of(mod, ctx) do
-    case ctx.apps do
-      %{^mod => app} ->
-        {app, ctx}
-
-      _ ->
-        app =
-          case :application.get_application(mod) do
-            {:ok, app} -> app
-            :undefined -> nil
-          end
-
-        {app, %{ctx | apps: Map.put(ctx.apps, mod, app)}}
+  defp app_of(mod) do
+    case :application.get_application(mod) do
+      {:ok, app} -> app
+      :undefined -> nil
     end
   end
 
