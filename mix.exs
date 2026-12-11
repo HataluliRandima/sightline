@@ -67,7 +67,7 @@ defmodule Sightline.MixProject do
   # LiveView 0.20.2 is the first release with LiveComponent update and render
   # telemetry (DESIGN.md section 1).
   defp live_view_requirement do
-    case System.get_env("SIGHTLINE_LV") do
+    case pin("SIGHTLINE_LV") do
       nil -> "~> 0.20.2 or ~> 1.0"
       "0.20" -> "~> 0.20.2"
       minor -> "~> #{minor}.0"
@@ -75,16 +75,25 @@ defmodule Sightline.MixProject do
   end
 
   defp phoenix_requirement do
-    case System.get_env("SIGHTLINE_LV") do
+    case pin("SIGHTLINE_LV") do
       "0.20" -> "~> 1.7.0"
       _ -> "~> 1.7"
     end
   end
 
   defp ecto_sql_requirement do
-    case System.get_env("SIGHTLINE_ECTO_SQL") do
+    case pin("SIGHTLINE_ECTO_SQL") do
       nil -> "~> 3.10"
       minor -> "~> #{minor}.0"
+    end
+  end
+
+  # A CI matrix cell without a value sets the variable to "", which means
+  # "not pinned", not "~> .0".
+  defp pin(name) do
+    case String.trim(System.get_env(name, "")) do
+      "" -> nil
+      value -> value
     end
   end
 
