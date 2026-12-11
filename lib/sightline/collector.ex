@@ -420,13 +420,15 @@ defmodule Sightline.Collector do
     end
   end
 
-  # FR12: when a query's group first reaches the N+1 threshold, work out its
-  # hint while the unit's tallies say which tables were read before it.
+  # FR12: when a query's group first becomes an N+1 (at the threshold, with
+  # queries that vary), work out its hint while the unit's tallies say which
+  # tables were read before it.
   defp maybe_hint(%Unit{analysis: acc} = unit, %Query{statement: :read} = query, state) do
     key = Analysis.group_key(query)
 
     case Analysis.group(acc, key) do
-      %{count: count, hint: nil} = group when count >= state.config.n_plus_one_threshold ->
+      %{count: count, hint: nil, varied: true} = group
+      when count >= state.config.n_plus_one_threshold ->
         state = fresh_schemas(state)
         hint = Analysis.hint(acc, group, state.schemas)
         {%{unit | analysis: Analysis.put_hint(acc, key, hint)}, state}

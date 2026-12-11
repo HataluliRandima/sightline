@@ -1,11 +1,11 @@
 <!--
   A copy of Sightline's product spec, exported from the canonical version
-  (kept privately by the project owner) at revision 46 on 2026-12-11. If they
+  (kept privately by the project owner) at revision 52 on 2026-12-11. If they
   disagree, the canonical version wins: spec changes are made there and
   exported here again.
 -->
 
-> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 46 on 2026-12-11.
+> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 52 on 2026-12-11.
 
 # Sightline: Product Spec
 
@@ -87,9 +87,9 @@ The MVP is 19 of the 26 requirements below; the other 7 are marked Later. Each a
 
 | ID | Requirement | Priority | Acceptance criteria |
 | --- | --- | --- | --- |
-| FR11 | Detect N+1 queries | MVP | SQL is normalised into a fingerprint with literals and placeholders removed. A read query's fingerprint repeated at least 3 times (configurable) from the same call site in one unit of work is flagged. A query with no call site is grouped by its fingerprint alone, and the finding says the call site is unknown. Writes and transaction statements are not flagged. A fixture listing 10 posts with their comments gives one finding with count 10; the preloaded version gives none. |
+| FR11 | Detect N+1 queries | MVP | SQL is normalised into a fingerprint with literals and placeholders removed. A read query's fingerprint repeated at least 3 times (configurable) from the same call site in one unit of work is flagged. A run whose queries all have the same parameters is one query repeated, not an N+1: it is reported as a duplicate (FR13). A query with no call site is grouped by its fingerprint alone, and the finding says the call site is unknown. Writes, locking reads (`SELECT … FOR UPDATE`, `FOR SHARE` and the like) and transaction statements are not flagged. A fixture listing 10 posts with their comments gives one finding with count 10; the preloaded version gives none. |
 | FR12 | Suggest a fix for each N+1 | MVP | The association is inferred from the foreign key in the SQL and the schema's associations, for example "`preload(:comments)` on `Post`". When the match is uncertain, the hint says "consider preloading" without naming one. |
-| FR13 | Detect duplicate queries | MVP | The same read query with the same parameters run twice or more in one unit of work is flagged separately from N+1, with its count. Repeats that all belong to an N+1 finding are counted in that finding instead. |
+| FR13 | Detect duplicate queries | MVP | The same read query with the same parameters run twice or more in one unit of work is flagged separately from N+1, with its count. A write to the same table between two runs starts the count again, since the later read can return different data. Locking reads are not flagged (FR11). Repeats that all belong to an N+1 finding are counted in that finding instead. |
 | FR14 | Flag slow queries | Later | Queries above a threshold, 100 ms by default, are marked in the list and counted in the badge. |
 | FR15 | Warn when a unit of work exceeds a query budget | Later | A configurable maximum query count and DB time per unit; exceeding either shows a warning on that unit. |
 | FR16 | Run EXPLAIN on demand | Later | One click runs `EXPLAIN` on Postgres first. `EXPLAIN ANALYZE` runs only for `SELECT`, after a confirmation, inside a transaction that is rolled back. |

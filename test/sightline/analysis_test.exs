@@ -83,6 +83,90 @@ defmodule Sightline.AnalysisTest do
       assert analyze(for i <- 1..3, do: q(i, sql: "begin", params: [])) == []
       assert analyze(for i <- 1..3, do: q(i, sql: "UPDATE t SET a = 1", params: [])) == []
     end
+
+    test "locking reads are never findings, with or without equal parameters" do
+      lock = @by_id <> " FOR UPDATE"
+      assert analyze(for i <- 1..5, do: q(i, sql: lock)) == []
+      assert analyze(for i <- 1..5, do: q(i, sql: lock, params: [7])) == []
+    end
+
+    test "the same query with the same parameters every time is a duplicate, not an N+1" do
+      assert [%Finding{type: :duplicate, count: 5, hint: nil}] =
+               analyze(for i <- 1..5, do: q(i, params: [7]))
+    end
+
+    test "queries that differ only in inline literals vary, so they are an N+1" do
+      queries =
+        for i <- 1..3,
+            do:
+              q(i,
+                sql: ~s{SELECT a0."id" FROM "authors" AS a0 WHERE (a0."id" = #{i})},
+                params: []
+              )
+
+      assert [%Finding{type: :n_plus_one, count: 3}] = analyze(queries)
+    end
+
+    test "one query that differs makes the run an N+1, its equal lookups counted in it" do
+      queries = [q(1, params: [7]), q(2, params: [7]), q(3, params: [8])]
+      assert [%Finding{type: :n_plus_one, count: 3, repeats: 1}] = analyze(queries)
+    end
+
+    test "writes between the reads of an N+1 do not end it" do
+      insert = ~s{INSERT INTO "authors" ("name") VALUES (?1)}
+
+      queries =
+        for i <- 1..3, query <- [q(2 * i, params: [i]), q(2 * i + 1, sql: insert)], do: query
+
+      assert [%Finding{type: :n_plus_one, count: 3}] = analyze(queries)
+    end
+  end
+
+  describe "FR13: a write to the table ends a run of duplicates" do
+    @update ~s{UPDATE "authors" SET "name" = ?1}
+
+    test "a read, a write to its table, the same read: no duplicate" do
+      assert analyze([q(1, params: [7]), q(2, sql: @update), q(3, params: [7])]) == []
+    end
+
+    test "a run flagged before the write is kept, and a new run starts after it" do
+      queries = [
+        q(1, params: [7]),
+        q(2, params: [7], site: @site_b),
+        q(3, sql: @update),
+        q(4, params: [7]),
+        q(5, params: [7], site: @site_b)
+      ]
+
+      assert [
+               %Finding{type: :duplicate, count: 2, first_seq: 1},
+               %Finding{type: :duplicate, count: 2, first_seq: 4}
+             ] = analyze(queries)
+    end
+
+    test "a write to another table does not end it" do
+      write = q(2, sql: ~s{UPDATE "posts" SET "title" = ?1}, source: "posts")
+
+      assert [%Finding{type: :duplicate, count: 2}] =
+               analyze([q(1, params: [7]), write, q(3, params: [7], site: @site_b)])
+    end
+
+    test "a write to an unknown table (raw SQL) ends every run" do
+      write = q(2, sql: "UPDATE authors SET name = 'x'", source: nil)
+      assert analyze([q(1, params: [7]), write, q(3, params: [7])]) == []
+    end
+
+    test "a write ends the runs of reads whose table is unknown" do
+      raw = "SELECT name FROM authors WHERE id = $1"
+
+      queries = [
+        q(1, sql: raw, source: nil, params: [7]),
+        q(2, sql: @update),
+        q(3, sql: raw, source: nil, params: [7])
+      ]
+
+      assert analyze(queries) == []
+    end
   end
 
   describe "FR13: duplicate detection" do
@@ -139,6 +223,24 @@ defmodule Sightline.AnalysisTest do
       assert map_size(acc.duplicates) == 10
       assert map_size(acc.sources) <= 10
       assert acc.untracked == 80
+    end
+
+    test "runs ended by writes are kept up to max_keys, the rest counted as untracked" do
+      update = ~s{UPDATE "authors" SET "name" = ?1}
+
+      acc =
+        Enum.reduce(1..5, Analysis.new(), fn i, acc ->
+          acc
+          |> Analysis.add(q(3 * i, params: [7]), 2)
+          |> Analysis.add(q(3 * i + 1, params: [7]), 2)
+          |> Analysis.add(q(3 * i + 2, sql: update), 2)
+        end)
+
+      assert length(acc.closed) == 2
+      assert acc.duplicates == %{}
+      assert acc.dup_tables == %{}
+      # three runs of two queries past the cap
+      assert acc.untracked == 6
     end
   end
 end

@@ -2,7 +2,9 @@ defmodule Sightline.Fingerprint do
   @moduledoc false
   # FR11: SQL normalised so that queries that differ only in literal values
   # or placeholders share a fingerprint, and the kind of statement, so that
-  # only reads are analysed (spec decision, DESIGN.md section 6).
+  # only reads are analysed (spec decision, DESIGN.md section 6). A locking
+  # read (SELECT ... FOR UPDATE) is not analysed either: each one takes a row
+  # lock, usually one per transaction, so repeats are not waste (FR11).
   #
   # A single pass over the SQL text:
   #
@@ -15,7 +17,11 @@ defmodule Sightline.Fingerprint do
   # Then lists of placeholders collapse, so `IN (?,?,?)` and `IN (?)` match.
   # Words are consumed whole, so the digits in an alias such as `c0` stay.
 
-  @type statement :: :read | :write | :transaction | :other
+  @type statement :: :read | :lock | :write | :transaction | :other
+
+  # Postgres: FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE, FOR KEY SHARE;
+  # MySQL: FOR UPDATE, FOR SHARE, LOCK IN SHARE MODE
+  @locking ~r/\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b|\bLOCK\s+IN\s+SHARE\s+MODE\b/i
 
   @doc "The normalised SQL."
   @spec normalize(String.t()) :: String.t()
@@ -32,14 +38,15 @@ defmodule Sightline.Fingerprint do
 
   @doc """
   The kind of statement, from its first keyword: `:read` (SELECT, WITH),
-  `:write` (INSERT, UPDATE, DELETE, ...), `:transaction` (BEGIN, COMMIT, ...)
-  or `:other` (DDL, EXPLAIN, PRAGMA, ...).
+  `:lock` (a SELECT that locks rows: FOR UPDATE, FOR SHARE, LOCK IN SHARE
+  MODE), `:write` (INSERT, UPDATE, DELETE, ...), `:transaction` (BEGIN,
+  COMMIT, ...) or `:other` (DDL, EXPLAIN, PRAGMA, ...).
   """
   @spec statement(String.t()) :: statement()
   def statement(sql) when is_binary(sql) do
     case first_keyword(sql) do
       word when word in ["select", "with"] ->
-        :read
+        if Regex.match?(@locking, sql), do: :lock, else: :read
 
       word when word in ["insert", "update", "delete", "merge", "replace", "upsert"] ->
         :write

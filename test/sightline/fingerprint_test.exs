@@ -98,5 +98,31 @@ defmodule Sightline.FingerprintTest do
       assert statement("/* app:web */ SELECT 1") == :read
       assert statement("-- note\nINSERT INTO t VALUES (1)") == :write
     end
+
+    test "FR11: reads that lock rows are locking reads, not reads" do
+      for lock <- [
+            "FOR UPDATE",
+            "for update",
+            "FOR NO KEY UPDATE",
+            "FOR SHARE",
+            "FOR KEY SHARE",
+            "FOR UPDATE SKIP LOCKED",
+            "FOR UPDATE OF p0 NOWAIT",
+            "LOCK IN SHARE MODE"
+          ] do
+        sql = ~s{SELECT p0."id" FROM "posts" AS p0 WHERE (p0."id" = $1) } <> lock
+        assert statement(sql) == :lock, sql
+      end
+
+      assert statement("WITH x AS (SELECT 1) SELECT * FROM x FOR UPDATE") == :lock
+
+      # words that only look like a lock clause
+      for sql <- [
+            ~s{SELECT p0."for_update" FROM "posts" AS p0},
+            ~s{SELECT p0."id" FROM "posts" AS p0 WHERE (p0."updated_for" = $1)},
+            "SELECT 'shared' FROM t"
+          ],
+          do: assert(statement(sql) == :read, sql)
+    end
   end
 end

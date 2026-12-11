@@ -17,8 +17,9 @@ defmodule Sightline.Query do
     * `:no_app_frame` - the stacktrace holds no frame in the app's modules
     * `:disabled` - the repo does not have `stacktrace: true`
 
-  `statement` is the kind of SQL statement (`:read`, `:write`,
-  `:transaction` or `:other`); only reads are analysed (FR11, FR13).
+  `statement` is the kind of SQL statement (`:read`, `:lock` for a read that
+  locks rows, `:write`, `:transaction` or `:other`); only plain reads are
+  analysed (FR11, FR13).
   `fingerprint` hashes the SQL with literals and placeholders removed: runs of
   the same query with different values share it (FR11).
 
@@ -47,7 +48,7 @@ defmodule Sightline.Query do
           decode_us: non_neg_integer() | nil,
           total_us: non_neg_integer() | nil,
           params_hash: non_neg_integer(),
-          statement: :read | :write | :transaction | :other,
+          statement: :read | :lock | :write | :transaction | :other,
           fingerprint: non_neg_integer(),
           pid: pid(),
           via: :self | :callers | :none,

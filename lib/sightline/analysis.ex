@@ -5,19 +5,32 @@ defmodule Sightline.Analysis do
   # tallied, including those past the per-unit query cap, so counts stay
   # exact (FR9 drops the query, not its count).
   #
-  #   groups      {repo, fingerprint, call site} => %{count, first_seq, first, hint}
+  #   groups      {repo, fingerprint, call site} =>
+  #                 %{count, first_seq, first, hint, varied}
   #   duplicates  {repo, sql, params_hash} => %{count, first_seq, first, group_keys}
+  #   dup_tables  table (or nil, unknown) => keys in `duplicates` reading it
+  #   closed      duplicate runs (count >= 2) that a write ended
   #   sources     table => seq of the first read from it (for FR12)
   #
-  # Only reads are tallied: writes and transaction statements are never
-  # findings. Each map holds at most `max_keys` keys; queries that would add
-  # a key past that are counted in `untracked` (FR9, NFR2).
+  # Only plain reads are tallied: writes, locking reads and transaction
+  # statements are never findings (FR11). A group is an N+1 only if its
+  # queries vary (`varied`): the same query with the same parameters every
+  # time is a duplicate (FR13). A write to a table ends the duplicate runs of
+  # the reads from it, since a later read can return different data (FR13).
+  # Each map holds at most `max_keys` keys; queries that would add a key past
+  # that are counted in `untracked` (FR9, NFR2).
 
   alias Sightline.{Finding, Hint, Query}
 
   # `logged`: findings already logged to the terminal, as {type, first_seq}
   # (FR25, Sightline.Collector)
-  defstruct groups: %{}, duplicates: %{}, sources: %{}, untracked: 0, logged: MapSet.new()
+  defstruct groups: %{},
+            duplicates: %{},
+            dup_tables: %{},
+            closed: [],
+            sources: %{},
+            untracked: 0,
+            logged: MapSet.new()
 
   @type t :: %__MODULE__{}
 
@@ -72,6 +85,9 @@ defmodule Sightline.Analysis do
     |> add_duplicate(query, key, max_keys)
   end
 
+  def add(%__MODULE__{} = acc, %Query{statement: :write, source: table}, max_keys),
+    do: close_runs(acc, table, max_keys)
+
   def add(%__MODULE__{} = acc, %Query{}, _max_keys), do: acc
 
   defp track_source(acc, %Query{source: source, seq: seq}, max_keys) when is_binary(source) do
@@ -87,13 +103,15 @@ defmodule Sightline.Analysis do
   defp add_group(acc, query, key, max_keys) do
     case acc.groups do
       %{^key => group} ->
-        %{acc | groups: Map.put(acc.groups, key, %{group | count: group.count + 1})}
+        varied = group.varied or not same_query?(query, group.first)
+        group = %{group | count: group.count + 1, varied: varied}
+        %{acc | groups: Map.put(acc.groups, key, group)}
 
       groups when map_size(groups) >= max_keys ->
         %{acc | untracked: acc.untracked + 1}
 
       groups ->
-        group = %{count: 1, first_seq: query.seq, first: query, hint: nil}
+        group = %{count: 1, first_seq: query.seq, first: query, hint: nil, varied: false}
         %{acc | groups: Map.put(groups, key, group)}
     end
   end
@@ -119,8 +137,45 @@ defmodule Sightline.Analysis do
 
       dups ->
         dup = %{count: 1, first_seq: query.seq, first: query, group_keys: [group_key]}
-        %{acc | duplicates: Map.put(dups, key, dup)}
+        tables = Map.update(acc.dup_tables, query.source, [key], &[key | &1])
+        %{acc | duplicates: Map.put(dups, key, dup), dup_tables: tables}
     end
+  end
+
+  # the same SQL text with the same parameters: one query, repeated
+  defp same_query?(%Query{} = a, %Query{} = b),
+    do: a.sql == b.sql and a.params_hash == b.params_hash
+
+  # A write to `table` ends the runs of the reads from it, and of the reads
+  # whose table is unknown (raw SQL); a write to an unknown table ends every
+  # run. Runs already flagged are kept, the rest are forgotten.
+  defp close_runs(%__MODULE__{dup_tables: tables} = acc, _table, _max_keys)
+       when map_size(tables) == 0,
+       do: acc
+
+  defp close_runs(acc, table, max_keys) do
+    {keys, tables} =
+      case table do
+        nil ->
+          {acc.dup_tables |> Map.values() |> List.flatten(), %{}}
+
+        table ->
+          {ended, tables} = Map.pop(acc.dup_tables, table, [])
+          {unknown, tables} = Map.pop(tables, nil, [])
+          {ended ++ unknown, tables}
+      end
+
+    {ended, duplicates} = Map.split(acc.duplicates, keys)
+
+    Enum.reduce(ended, %{acc | duplicates: duplicates, dup_tables: tables}, fn
+      {_key, %{count: count} = dup}, acc when count >= 2 ->
+        if length(acc.closed) < max_keys,
+          do: %{acc | closed: [dup | acc.closed]},
+          else: %{acc | untracked: acc.untracked + dup.count}
+
+      _single, acc ->
+        acc
+    end)
   end
 
   @doc "The group, or nil."
@@ -151,17 +206,22 @@ defmodule Sightline.Analysis do
   @spec findings(t(), pos_integer(), (t(), map() -> Hint.t())) :: [Finding.t()]
   def findings(%__MODULE__{} = acc, threshold, hint_fun) do
     flagged =
-      for {key, %{count: count} = g} <- acc.groups, count >= threshold, into: %{}, do: {key, g}
+      for {key, %{count: count, varied: true} = g} <- acc.groups,
+          count >= threshold,
+          into: %{},
+          do: {key, g}
 
     {absorbed, reported} =
       acc.duplicates
-      |> Enum.filter(fn {_key, dup} -> dup.count >= 2 end)
-      |> Enum.split_with(fn {_key, dup} ->
+      |> Map.values()
+      |> Kernel.++(acc.closed)
+      |> Enum.filter(fn dup -> dup.count >= 2 end)
+      |> Enum.split_with(fn dup ->
         is_list(dup.group_keys) and Enum.all?(dup.group_keys, &Map.has_key?(flagged, &1))
       end)
 
     repeats =
-      Enum.reduce(absorbed, %{}, fn {_key, dup}, acc ->
+      Enum.reduce(absorbed, %{}, fn dup, acc ->
         Map.update(acc, hd(dup.group_keys), dup.count - 1, &(&1 + dup.count - 1))
       end)
 
@@ -186,7 +246,7 @@ defmodule Sightline.Analysis do
       end
 
     duplicates =
-      for {_key, %{first: first} = dup} <- reported do
+      for %{first: first} = dup <- reported do
         sites =
           case dup.group_keys do
             keys when is_list(keys) ->

@@ -19,8 +19,11 @@ of code within one unit of work. The threshold is configurable.
 - **Unit of work.** An HTTP request, one LiveView or LiveComponent callback,
   or the queries that ran outside any callback. One query in each of three
   clicks is three units, not an N+1.
-- **Reads only.** Writes in a loop and transaction statements are never
-  flagged.
+- **The values vary.** If every repeat has the same SQL and the same
+  parameters, it is one query run several times, not an N+1: Sightline
+  reports it as a [duplicate](duplicate-queries.md) instead.
+- **Reads only.** Writes in a loop, transaction statements and reads that
+  lock rows (`SELECT ... FOR UPDATE`, `FOR SHARE`) are never flagged.
 
 ## Where it happens in LiveView
 

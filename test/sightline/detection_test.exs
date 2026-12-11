@@ -159,6 +159,34 @@ defmodule Sightline.DetectionTest do
 
       assert Finding.hint_text(dup) == nil
     end
+
+    # Ecto reports the table of a write, so a write between two equal reads
+    # ends the run (the later read can return different data)
+    test "a write to the same table between two equal reads ends the run" do
+      Repo.get(Fixture.Author, 1)
+      Repo.update_all(Fixture.Author, set: [name: "renamed"])
+      Repo.get(Fixture.Author, 1)
+
+      assert unit!(kind: :background, queries: 3).findings == []
+    end
+
+    test "a write to another table does not" do
+      Repo.get(Fixture.Author, 1)
+      Repo.update_all(Post, set: [title: "renamed"])
+      Repo.get(Fixture.Author, 1)
+
+      assert [%Finding{type: :duplicate, count: 2, source: "authors"}] =
+               unit!(kind: :background, queries: 3).findings
+    end
+  end
+
+  describe "FR11: the same query repeated is a duplicate, not an N+1" do
+    test "three equal lookups from one line are one duplicate with count 3, without a hint" do
+      for _ <- 1..3, do: Repo.get(Fixture.Author, 1)
+
+      assert [%Finding{type: :duplicate, count: 3, hint: nil}] =
+               unit!(kind: :background, queries: 3).findings
+    end
   end
 
   describe "FR11 with FR9: counts cover queries past the per-unit cap" do

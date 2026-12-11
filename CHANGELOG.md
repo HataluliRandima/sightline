@@ -13,6 +13,12 @@
   a fix inferred from the foreign key and the schemas' associations, such as
   `preload(:comments) on MyApp.Post`, or "consider preloading" when the match
   is uncertain. Counts include queries past the per-unit cap.
+- Fewer false findings, from a trial on two open-source apps (FR11, FR13):
+  the same query with the same parameters repeated is reported as a
+  duplicate, not as an N+1 with a preload hint; reads that lock rows
+  (`SELECT ... FOR UPDATE`, `FOR SHARE`) are never flagged; and a write to a
+  table between two equal reads ends the run of duplicates, since the later
+  read can return different data.
 - Terminal warnings (FR25): each N+1 and duplicate query logs one warning
   line with its count, call site, unit of work and suggested fix, once per
   unit of work. `log_findings: false` turns them off.

@@ -4,6 +4,11 @@ A duplicate is the same query with the same parameters, run twice or more in
 one unit of work. The second run returns what the first did and only costs
 time.
 
+A write to the query's table between two runs ends the run: after an
+`UPDATE` or `INSERT`, reading again can return different data, so it is not
+a duplicate. A write to a table Sightline can't tell (raw SQL) ends every
+run. Reads that lock rows (`SELECT ... FOR UPDATE`) are never duplicates.
+
 Sightline compares parameters by a hash. It never stores the values.
 
 ## Where they come from
