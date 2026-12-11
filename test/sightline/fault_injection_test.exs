@@ -155,8 +155,11 @@ defmodule Sightline.FaultInjectionTest do
       assert length(lines) == 1
       assert Process.whereis(Sightline.Collector) == collector
       assert Sightline.unit(unit.id) != nil
-      # and its in-flight count stayed balanced (NFR2)
-      assert Sightline.stats().in_flight == 0
+      # and its in-flight count stayed balanced (NFR2): back to zero. The
+      # counter is global, so a late message from a process an earlier test
+      # left behind can be in flight for a moment; an unbalanced count never
+      # comes back.
+      eventually(fn -> Sightline.stats().in_flight == 0 end)
     end
 
     test "a page the toolbar cannot be added to is sent as it is" do

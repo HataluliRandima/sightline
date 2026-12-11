@@ -27,7 +27,13 @@ defmodule Fixture.DB do
       pool: Ecto.Adapters.SQL.Sandbox,
       pool_size: 10,
       stacktrace: stacktrace?,
-      log: false
+      log: false,
+      # Tests share one sandbox connection between many processes (the soak
+      # test drives four LiveViews and controller requests at once). On a
+      # slow machine, DBConnection's defaults (50 ms target, 1 s interval)
+      # drop queued checkouts and crash the caller; in tests, wait instead.
+      queue_target: 1_000,
+      queue_interval: 5_000
     ]
 
     Keyword.merge(base, connection_config(kind()))
