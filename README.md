@@ -48,6 +48,10 @@ config :my_app, MyApp.Repo, stacktrace: true
 Sightline only attaches in dev. In test, only the assertions below attach,
 and only while they run. Anywhere else it does nothing and logs one warning.
 
+The toolbar is shown only to requests from your own machine. If you open the
+app through Docker's port mapping and the toolbar doesn't appear, see
+[Who sees the toolbar](guides/configuration.md#who-sees-the-toolbar).
+
 ## Test assertions
 
 ```elixir

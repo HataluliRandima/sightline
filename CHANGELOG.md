@@ -41,6 +41,9 @@
   pipeline raised is closed when the next request on its connection starts.
 - Guides on HexDocs: quick start, N+1 queries, duplicate queries, test
   assertions, configuration, known limitations.
+- The toolbar is shown only to requests from a loopback address; other
+  clients get pages without it, and `/__sightline` answers them 403.
+  `plug Sightline.Plug, allow_remote: true` shows it to every client (NFR5).
 - `Sightline.Plug` checks whether Sightline is attached with a lookup
   instead of listing every telemetry handler: 6–8 µs per request instead of
   about 25 µs (NFR1, measured by `test/sightline/overhead_test.exs`).

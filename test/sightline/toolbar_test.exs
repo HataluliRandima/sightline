@@ -109,6 +109,77 @@ defmodule Sightline.ToolbarTest do
     end
   end
 
+  describe "NFR5: the toolbar is shown only to this machine by default" do
+    defp from(ip), do: %{build_conn() | remote_ip: ip}
+
+    # the plug alone, on a page the test renders, with the given options
+    defp page_through_plug(ip, opts) do
+      Plug.Test.conn(:get, "/page")
+      |> Map.put(:remote_ip, ip)
+      |> Sightline.Plug.call(Sightline.Plug.init(opts))
+      |> Plug.Conn.put_resp_content_type("text/html")
+      |> Plug.Conn.send_resp(200, "<html><body><p>page</p></body></html>")
+    end
+
+    test "loopback clients, IPv4, IPv6 and IPv4-mapped, get the toolbar" do
+      for ip <- [
+            {127, 0, 0, 1},
+            {127, 1, 2, 3},
+            {0, 0, 0, 0, 0, 0, 0, 1},
+            {0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1}
+          ] do
+        assert Sightline.Plug.loopback?(ip), inspect(ip)
+        assert get(from(ip), "/__sightline/toolbar.js").status == 200
+        assert from(ip) |> get("/posts") |> html_response(200) =~ "sightline-toolbar"
+      end
+    end
+
+    test "other clients get the page without the toolbar, and 403 under /__sightline" do
+      for ip <- [
+            {192, 168, 1, 5},
+            {10, 0, 0, 2},
+            {172, 17, 0, 1},
+            {0, 0, 0, 0, 0, 0xFFFF, 0xC0A8, 0x0105},
+            {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}
+          ] do
+        refute Sightline.Plug.loopback?(ip), inspect(ip)
+
+        html = from(ip) |> get("/posts") |> html_response(200)
+        refute html =~ "sightline-toolbar"
+
+        for path <- ["/__sightline/toolbar.js", "/__sightline/events", "/__sightline/units/u0"] do
+          conn = get(from(ip), path)
+          assert conn.status == 403, "#{path} from #{inspect(ip)}"
+          assert conn.resp_body =~ "allow_remote: true"
+        end
+      end
+    end
+
+    test "queries from other clients are still captured" do
+      assert from({192, 168, 1, 5}) |> get("/plain/posts") |> text_response(200)
+      assert unit!(kind: :request, path: "/plain/posts").query_count > 0
+    end
+
+    test "allow_remote: true shows the toolbar to every client" do
+      assert page_through_plug({192, 168, 1, 5}, []).resp_body =~ "<p>page</p>"
+      refute page_through_plug({192, 168, 1, 5}, []).resp_body =~ "sightline-toolbar"
+
+      assert page_through_plug({192, 168, 1, 5}, allow_remote: true).resp_body =~
+               "sightline-toolbar"
+
+      conn =
+        Plug.Test.conn(:get, "/__sightline/toolbar.js")
+        |> Map.put(:remote_ip, {192, 168, 1, 5})
+        |> Sightline.Plug.call(Sightline.Plug.init(allow_remote: true))
+
+      assert conn.status == 200
+    end
+
+    test "unknown options are refused when the endpoint compiles" do
+      assert_raise ArgumentError, fn -> Sightline.Plug.init(allow_remot: true) end
+    end
+  end
+
   describe "a request whose router pipeline raised" do
     test "is closed as failed by the next request on the connection, which stands alone",
          %{conn: conn} do

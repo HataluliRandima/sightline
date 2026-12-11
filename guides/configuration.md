@@ -45,6 +45,26 @@ config :sightline,
 A function rule also covers the anonymous functions written inside it, such
 as the `fn` you pass to `Enum.map/2`.
 
+## Who sees the toolbar
+
+The toolbar shows the SQL your app runs, so it is shown only to requests
+from the same machine (a loopback address such as `127.0.0.1` or `::1`).
+Other clients get your pages without the toolbar, and `/__sightline` answers
+them 403. This matters when the dev server listens on every interface, as it
+often does in Docker or a devcontainer.
+
+If you open the app through a container's port mapping, requests can arrive
+from the container network's gateway rather than from a loopback address,
+and the toolbar doesn't appear. Allow every client that can reach the
+server with a plug option:
+
+```elixir
+plug Sightline.Plug, allow_remote: true
+```
+
+Queries are still captured, logged and checked by the assertions for every
+client; the option only decides who gets the toolbar.
+
 ## Turning it off
 
 Set `enabled: false` to keep Sightline from attaching in dev. To attach later

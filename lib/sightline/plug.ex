@@ -21,6 +21,21 @@ defmodule Sightline.Plug do
   DOM: it does not touch the app's LiveSocket, CSS or JavaScript (FR22,
   DESIGN.md section 3). When Sightline is not attached, the plug does
   nothing and `/__sightline` answers 404.
+
+  ## Local clients only
+
+  The toolbar shows the SQL your app runs, so by default only requests from
+  this machine (a loopback address) get it (NFR5). Other clients get pages
+  without the toolbar, and `/__sightline` answers them 403. This matters
+  when the dev server listens on every interface, as it often does in
+  containers.
+
+  When the browser reaches the server through a container's port mapping,
+  requests can arrive from the container network's gateway rather than from
+  a loopback address. To show the toolbar to every client that can reach the
+  server:
+
+      plug Sightline.Plug, allow_remote: true
   """
 
   @behaviour Plug
@@ -40,24 +55,54 @@ defmodule Sightline.Plug do
                   |> binary_part(0, 10)
 
   @impl true
-  def init(opts), do: opts
+  def init(opts), do: Keyword.validate!(opts, allow_remote: false)
 
   @impl true
-  def call(%Plug.Conn{path_info: [@prefix | rest]} = conn, _opts) do
-    if Sightline.attached?(), do: serve(conn, rest), else: send_resp(conn, 404, "") |> halt()
+  def call(%Plug.Conn{path_info: [@prefix | rest]} = conn, opts) do
+    cond do
+      not Sightline.attached?() -> conn |> send_resp(404, "") |> halt()
+      not allowed?(conn, opts) -> conn |> forbidden() |> halt()
+      true -> serve(conn, rest)
+    end
   end
 
-  def call(conn, _opts) do
+  def call(conn, opts) do
     if Sightline.attached?() do
       close_stale()
-      page = 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-      conn
-      |> put_private(:sightline_page, page)
-      |> register_before_send(&inject(&1, page))
+      if allowed?(conn, opts) do
+        page = 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+        conn
+        |> put_private(:sightline_page, page)
+        |> register_before_send(&inject(&1, page))
+      else
+        conn
+      end
     else
       conn
     end
+  end
+
+  ## Who gets the toolbar (NFR5)
+
+  defp allowed?(conn, opts), do: opts[:allow_remote] == true or loopback?(conn.remote_ip)
+
+  @doc false
+  def loopback?({127, _, _, _}), do: true
+  def loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  # an IPv4 loopback address mapped into IPv6, ::ffff:127.x.x.x
+  def loopback?({0, 0, 0, 0, 0, 0xFFFF, high, _}) when high in 0x7F00..0x7FFF, do: true
+  def loopback?(_), do: false
+
+  defp forbidden(conn) do
+    conn
+    |> put_resp_content_type("text/plain")
+    |> send_resp(
+      403,
+      "Sightline shows the toolbar only to requests from this machine. " <>
+        "To show it to other clients: plug Sightline.Plug, allow_remote: true\n"
+    )
   end
 
   # A new request on a connection whose previous request never ended (its

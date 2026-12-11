@@ -1,11 +1,11 @@
 <!--
   A copy of Sightline's product spec, exported from the canonical version
-  (kept privately by the project owner) at revision 42 on 2026-11-29. If they
+  (kept privately by the project owner) at revision 46 on 2026-12-11. If they
   disagree, the canonical version wins: spec changes are made there and
   exported here again.
 -->
 
-> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 42 on 2026-11-29.
+> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 46 on 2026-12-11.
 
 # Sightline: Product Spec
 
@@ -129,7 +129,7 @@ The tool must be invisible when it is off and cheap when it is on; the targets b
 | NFR2 | Memory | Bounded by FR9 caps; the collector process cannot grow its mailbox without limit and sheds load if it falls behind. |
 | NFR3 | Isolation | All capture work runs outside the request and LiveView processes where possible; handlers only copy small data and send it on. |
 | NFR4 | Compatibility | Elixir 1.15+, OTP 26+, Phoenix 1.7+, LiveView 0.20.2+ and 1.x, Ecto SQL 3.10+. CI runs a version matrix. |
-| NFR5 | Privacy | Parameters hidden by default (FR10); nothing is written to disk or sent over the network beyond the local toolbar. |
+| NFR5 | Privacy | Parameters hidden by default (FR10); nothing is written to disk or sent over the network beyond the local toolbar. The toolbar is shown only to requests from a loopback address; other clients get pages without it, and its endpoints answer them 403, unless the app opts in with `plug Sightline.Plug, allow_remote: true`. |
 | NFR6 | Packaging | No required runtime dependency beyond Phoenix, LiveView, Ecto and `:telemetry`; the toolbar's JS and CSS ship inside the package with no build step for users. |
 | NFR7 | Accessibility | The toolbar is keyboard-navigable and readable in light and dark themes. |
 | NFR8 | Documentation | HexDocs with a quick start, a page per finding type explaining causes and fixes, and a known-limitations page. |
