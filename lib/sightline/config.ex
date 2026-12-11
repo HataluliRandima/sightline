@@ -23,6 +23,12 @@ defmodule Sightline.Config do
       at least 2.
     * `:log_findings` - log each N+1 and duplicate query to the terminal, once
       per unit of work (FR25). Default `true`.
+    * `:log_background` - also log the findings of background work: queries
+      outside any request or LiveView, grouped until the process is idle
+      (`:background_idle_ms`). One such unit can span several messages of a
+      long-lived process, so its findings are often wrong; they are not
+      logged by default (FR25). The assertions check them either way, and
+      `Sightline.units/0` lists them. Default `false`.
     * `:enabled` - in dev, attach when the application starts (FR1). Default
       `true`. Outside dev, Sightline never attaches on its own (FR2).
     * `:ignore` - findings to hide from the toolbar's badge and the terminal
@@ -54,6 +60,7 @@ defmodule Sightline.Config do
     background_idle_ms: 1_000,
     n_plus_one_threshold: 3,
     log_findings: true,
+    log_background: false,
     enabled: true,
     ignore: []
   ]
@@ -69,6 +76,7 @@ defmodule Sightline.Config do
           background_idle_ms: non_neg_integer(),
           n_plus_one_threshold: pos_integer(),
           log_findings: boolean(),
+          log_background: boolean(),
           enabled: boolean(),
           ignore: [
             {:call_site, module() | {module(), atom()} | String.t()}
@@ -103,7 +111,8 @@ defmodule Sightline.Config do
             ":n_plus_one_threshold must be an integer of at least 2, got: #{inspect(threshold)}"
     end
 
-    for key <- [:log_findings, :enabled], not is_boolean(Map.fetch!(config, key)) do
+    for key <- [:log_findings, :log_background, :enabled],
+        not is_boolean(Map.fetch!(config, key)) do
       raise ArgumentError,
             "#{inspect(key)} must be a boolean, got: #{inspect(Map.fetch!(config, key))}"
     end

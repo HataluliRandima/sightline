@@ -15,6 +15,7 @@ config :sightline,
 | `:n_plus_one_threshold` | `3` | Runs of the same query from one line that make an N+1. At least 2. |
 | `:ignore` | `[]` | Findings to leave out of the badge and the terminal. See below. |
 | `:log_findings` | `true` | Log each finding in the terminal. |
+| `:log_background` | `false` | Also log findings from background work (queries outside any request or LiveView). Off by default: see [known limitations](known-limitations.md). |
 | `:enabled` | `true` | Attach in dev when the app starts. |
 | `:max_units` | `200` | Units of work kept; older ones are dropped and counted. |
 | `:max_queries_per_unit` | `1000` | Queries kept per unit; findings still count every query. |

@@ -3,8 +3,16 @@
 - **Processes that Sightline can't trace.** Work handed to a process that
   doesn't carry `$callers`, such as a GenServer cast or a PubSub message to
   another process, can't be traced back to the request or event that caused
-  it. Its queries show as background work in the toolbar. In tests, they are
-  not counted by the assertions.
+  it. Its queries count as background work (below). In tests, they are not
+  counted by the assertions.
+- **Background work is grouped by idle time.** Queries outside any request or
+  LiveView are grouped per process until it has been idle for 1 second
+  (`:background_idle_ms`). A GenServer or state machine that handles several
+  messages in a row ends up with all of them in one group, so separate
+  events can look like an N+1 or a duplicate. That is why these findings are
+  not logged by default (`log_background: true` logs them). The toolbar
+  shows the units of the current page only, so it never shows background
+  work; `Sightline.units/0` lists it.
 - **No events for `handle_info`, `handle_async` or `handle_call`.** LiveView
   emits no telemetry for these callbacks. Their queries are grouped as the
   LiveView's queries "outside callbacks", one group per stretch between

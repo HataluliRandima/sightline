@@ -192,4 +192,32 @@ defmodule Sightline.LoggingTest do
       assert_raise ArgumentError, fn -> Sightline.Config.build(log_findings: :yes) end
     end
   end
+
+  describe "FR25: background work is logged only with log_background: true" do
+    # an N+1 in the test process: outside any request or LiveView
+    defp background_n_plus_one do
+      for id <- 1..3, do: Repo.get(Fixture.Author, id)
+    end
+
+    test "by default its findings are found but not logged" do
+      assert logged(&background_n_plus_one/0) == []
+      assert [%Sightline.Finding{type: :n_plus_one}] = unit!(kind: :background).findings
+    end
+
+    test "log_background: true logs them" do
+      :ok = Sightline.attach([log_findings: true, log_background: true] ++ @opts)
+      assert [line] = logged(&background_n_plus_one/0)
+      assert line =~ ~s(N+1 query: 3 queries on "authors")
+      assert line =~ "in background process"
+    end
+
+    test "requests and LiveView callbacks are logged as before", %{conn: conn} do
+      assert [_line] = logged(fn -> get(conn, "/plain/posts") end, kind: :request)
+    end
+
+    test "log_background must be a boolean" do
+      assert Sightline.Config.build().log_background == false
+      assert_raise ArgumentError, fn -> Sightline.Config.build(log_background: :yes) end
+    end
+  end
 end

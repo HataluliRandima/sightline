@@ -522,6 +522,7 @@ defmodule Sightline.Collector do
   # a query for a unit whose span is over, or that has none
   defp log_later(state, %Unit{status: :running}), do: state
   defp log_later(%{config: %{log_findings: false}} = state, _unit), do: state
+  defp log_later(%{config: %{log_background: false}} = state, %Unit{kind: :background}), do: state
 
   defp log_later(state, %Unit{id: id}) do
     case state.log_timers do
@@ -538,6 +539,8 @@ defmodule Sightline.Collector do
 
   defp log_now(state, id) do
     with %{^id => %Unit{analysis: %Analysis{} = acc} = unit} <- state.units,
+         # FR25: background work is logged only with log_background: true
+         true <- unit.kind != :background or state.config.log_background,
          new when new != [] <-
            Enum.reject(
              findings(unit, state),

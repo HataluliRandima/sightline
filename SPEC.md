@@ -1,11 +1,11 @@
 <!--
   A copy of Sightline's product spec, exported from the canonical version
-  (kept privately by the project owner) at revision 52 on 2026-12-11. If they
+  (kept privately by the project owner) at revision 54 on 2026-12-12. If they
   disagree, the canonical version wins: spec changes are made there and
   exported here again.
 -->
 
-> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 52 on 2026-12-11.
+> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 54 on 2026-12-12.
 
 # Sightline: Product Spec
 
@@ -111,7 +111,7 @@ The MVP is 19 of the 26 requirements below; the other 7 are marked Later. Each a
 | --- | --- | --- | --- |
 | FR23 | Provide ExUnit assertions `assert_max_queries(n, fun)` and `refute_n_plus_one(fun)` | MVP | They work around `LiveViewTest` calls such as `live/2` and `render_click/2`. In `async: true` tests, queries from other tests are never counted. A failure message lists the queries and their call sites. |
 | FR24 | Offer a strict mode for tests | Later | With strict mode on, any N+1 detected during the test run fails the test that caused it, like Bullet's raise option. |
-| FR25 | Log findings to the terminal | MVP | Each finding logs one warning line with its call site. A repeated N+1 logs once per unit of work, not once per query. |
+| FR25 | Log findings to the terminal | MVP | Each finding logs one warning line with its call site. A repeated N+1 logs once per unit of work, not once per query. Findings from background work (queries outside any request or LiveView, grouped until the process is idle) are not logged by default: one such unit can span several messages of a long-lived process, so its findings are often wrong. The test assertions still check them and `Sightline.units/0` still lists them; `log_background: true` logs them too. |
 
 ### Configuration
 

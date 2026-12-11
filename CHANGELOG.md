@@ -19,6 +19,11 @@
   (`SELECT ... FOR UPDATE`, `FOR SHARE`) are never flagged; and a write to a
   table between two equal reads ends the run of duplicates, since the later
   read can return different data.
+- Findings from background work (queries outside any request or LiveView,
+  grouped until the process is idle) are no longer logged by default: one
+  such unit can span several messages of a long-lived process, which caused
+  most of the false findings in the trial. `log_background: true` logs them;
+  the assertions check them either way (FR25).
 - Terminal warnings (FR25): each N+1 and duplicate query logs one warning
   line with its count, call site, unit of work and suggested fix, once per
   unit of work. `log_findings: false` turns them off.
