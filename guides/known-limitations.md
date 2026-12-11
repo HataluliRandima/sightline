@@ -23,7 +23,23 @@
   is reported at the line that called it, because the BEAM drops the frame of a
   call in tail position.
 - **Hints read the SQL.** The suggested fix comes from the query's text. Hand-written
-  SQL, fragments or unusual joins can leave it at "consider preloading".
+  SQL, fragments or unusual joins can leave it at "consider preloading". A
+  named association can also be wrong when the repeated query is not an
+  association load at all, such as an aggregate (`MIN`, `count`) or an
+  existence check (`SELECT 1 ... JOIN`).
+- **A shared helper is one call site.** The call site is the first frame in
+  your code, so when a helper such as `Tasks.list_for(source, filter)` runs
+  the query, every call to the helper counts as the same line. Three
+  different lookups through the helper in one event can then show as an
+  N+1. Add the helper to `:skip_modules` to report its callers instead.
+- **Writes to joined tables.** A write ends a run of duplicate reads only
+  when it writes the read's own table (`FROM`), not a table the read joins.
+  Two equal counts over a join, with an update to the joined table between
+  them, are still reported as a duplicate.
+- **Raw SQL has no call site.** Ecto records no stack trace for
+  `Repo.query/3` and other raw SQL, so these queries show an unknown call
+  site and "no table", and the message suggests `stacktrace: true` even
+  when it is already on.
 - **Memory is bounded.** The toolbar keeps the last 200 units of work, and up
   to 1,000 queries per unit. Findings still count every query.
 - **A strict Content Security Policy** without `'self'` in `script-src` blocks

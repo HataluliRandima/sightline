@@ -10,8 +10,9 @@ assertions (`assert_max_queries`, `refute_n_plus_one`).
 
 <sub>Recorded from the quick-start app (`test/quickstart`) with `scripts/demo.sh`.</sub>
 
-> **Status: pre-release.** Everything below works and is tested; it is not
-> on Hex yet.
+> **Status: beta.** 0.1 is the first release. Detection was checked on two
+> open-source LiveView apps; what it still gets wrong is listed in
+> [known limitations](guides/known-limitations.md).
 
 - Product spec: [SPEC.md](SPEC.md) (copy of the canonical spec)
 - Design decisions and evidence: [DESIGN.md](DESIGN.md)

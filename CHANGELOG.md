@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (2026-12-12)
+
+First release, a beta. Detection was checked on two open-source LiveView
+apps; what it still gets wrong is listed in the known-limitations guide.
 
 - Query capture and attribution engine (FR5–FR9): every Ecto query is
   recorded and attached to the HTTP request, LiveView callback or LiveComponent
