@@ -66,6 +66,20 @@ plug Sightline.Plug, allow_remote: true
 Queries are still captured, logged and checked by the assertions for every
 client; the option only decides who gets the toolbar.
 
+## Content Security Policy
+
+If your app sends a Content Security Policy with nonces, `Sightline.Plug`
+puts the page's nonce on the toolbar's script. It reads it from
+`conn.assigns.csp_nonce`; if your app keeps it under another name, say so:
+
+```elixir
+plug Sightline.Plug, csp_nonce_assign: :script_nonce
+```
+
+The toolbar's styles need no `'unsafe-inline'`, and its requests go to your
+app's own origin, so the policy needs `'self'` in `connect-src` (or in
+`default-src`).
+
 ## Turning it off
 
 Set `enabled: false` to keep Sightline from attaching in dev. To attach later

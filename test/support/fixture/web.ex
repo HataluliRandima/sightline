@@ -46,6 +46,13 @@ defmodule Fixture.Router do
     live "/posts", Fixture.PostsLive, as: :hostile_posts
   end
 
+  # a page under a strict, nonce-based Content Security Policy (FR22)
+  scope "/csp" do
+    pipe_through :browser
+
+    get "/posts", Fixture.CspController, :index
+  end
+
   def assign_hostile(conn, hostile?), do: Plug.Conn.assign(conn, :hostile, hostile?)
 end
 
@@ -141,6 +148,36 @@ end
 defmodule Fixture.ErrorHTML do
   @moduledoc false
   def render(template, _assigns), do: Phoenix.Controller.status_message_from_template(template)
+end
+
+defmodule Fixture.CspController do
+  @moduledoc false
+  use Phoenix.Controller, formats: [:html]
+
+  alias Fixture.{Author, Post, Repo}
+
+  # A plain page with a strict CSP: scripts need the nonce, no inline
+  # styles, requests only to the page's own origin. The nonce is kept in
+  # conn.assigns.csp_nonce, where Sightline.Plug looks by default;
+  # `?nonce=0` keeps it from Sightline, so the policy must block the toolbar.
+  def index(conn, params) do
+    nonce = 16 |> :crypto.strong_rand_bytes() |> Base.encode64()
+    conn = if params["nonce"] == "0", do: conn, else: assign(conn, :csp_nonce, nonce)
+
+    posts = Repo.all(Post)
+    for post <- posts, do: Repo.get(Author, post.author_id)
+
+    conn
+    |> put_resp_header(
+      "content-security-policy",
+      "default-src 'none'; script-src 'nonce-#{nonce}' 'strict-dynamic'; " <>
+        "style-src 'self'; connect-src 'self'"
+    )
+    |> html(
+      ~s(<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>CSP</title></head>) <>
+        ~s(<body><p id="page">#{length(posts)} posts</p></body></html>)
+    )
+  end
 end
 
 defmodule Fixture.PostController do

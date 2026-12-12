@@ -1,11 +1,11 @@
 <!--
   A copy of Sightline's product spec, exported from the canonical version
-  (kept privately by the project owner) at revision 54 on 2026-12-12. If they
+  (kept privately by the project owner) at revision 60 on 2026-12-12. If they
   disagree, the canonical version wins: spec changes are made there and
   exported here again.
 -->
 
-> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 54 on 2026-12-12.
+> **Product spec.** A copy of the canonical spec, which the project owner keeps privately, exported at revision 60 on 2026-12-12.
 
 # Sightline: Product Spec
 
@@ -89,7 +89,7 @@ The MVP is 19 of the 26 requirements below; the other 7 are marked Later. Each a
 | --- | --- | --- | --- |
 | FR11 | Detect N+1 queries | MVP | SQL is normalised into a fingerprint with literals and placeholders removed. A read query's fingerprint repeated at least 3 times (configurable) from the same call site in one unit of work is flagged. A run whose queries all have the same parameters is one query repeated, not an N+1: it is reported as a duplicate (FR13). A query with no call site is grouped by its fingerprint alone, and the finding says the call site is unknown. Writes, locking reads (`SELECT … FOR UPDATE`, `FOR SHARE` and the like) and transaction statements are not flagged. A fixture listing 10 posts with their comments gives one finding with count 10; the preloaded version gives none. |
 | FR12 | Suggest a fix for each N+1 | MVP | The association is inferred from the foreign key in the SQL and the schema's associations, for example "`preload(:comments)` on `Post`". When the match is uncertain, the hint says "consider preloading" without naming one. |
-| FR13 | Detect duplicate queries | MVP | The same read query with the same parameters run twice or more in one unit of work is flagged separately from N+1, with its count. A write to the same table between two runs starts the count again, since the later read can return different data. Locking reads are not flagged (FR11). Repeats that all belong to an N+1 finding are counted in that finding instead. |
+| FR13 | Detect duplicate queries | MVP | The same read query with the same parameters run twice or more in one unit of work is flagged separately from N+1, with its count. A write to a table the read uses (the one it reads from or one it joins) between two runs starts the count again, since the later read can return different data. Locking reads are not flagged (FR11). Repeats that all belong to an N+1 finding are counted in that finding instead. |
 | FR14 | Flag slow queries | Later | Queries above a threshold, 100 ms by default, are marked in the list and counted in the badge. |
 | FR15 | Warn when a unit of work exceeds a query budget | Later | A configurable maximum query count and DB time per unit; exceeding either shows a warning on that unit. |
 | FR16 | Run EXPLAIN on demand | Later | One click runs `EXPLAIN` on Postgres first. `EXPLAIN ANALYZE` runs only for `SELECT`, after a confirmation, inside a transaction that is rolled back. |
@@ -103,7 +103,7 @@ The MVP is 19 of the 26 requirements below; the other 7 are marked Later. Each a
 | FR19 | Show a detail view per unit of work | MVP | Queries appear in execution order with formatted SQL, timings, row count and call site. An N+1 group collapses into one row marked with its count, for example "× 25". |
 | FR20 | Open call sites in the developer's editor | MVP | Links follow the `PLUG_EDITOR` convention used by Phoenix's error page. When it is unset, the file and line can be copied. |
 | FR21 | Filter, search and copy | Later | Filter units by LiveView, event or warning; search SQL; copy a query with its parameters filled in. |
-| FR22 | Keep the toolbar and the app isolated | MVP | The toolbar renders in a shadow DOM. The app's CSS does not change the toolbar and the toolbar's CSS does not change the app. A toolbar JavaScript error does not affect the app's LiveSocket. |
+| FR22 | Keep the toolbar and the app isolated | MVP | The toolbar renders in a shadow DOM. The app's CSS does not change the toolbar and the toolbar's CSS does not change the app. A toolbar JavaScript error does not affect the app's LiveSocket. The toolbar works under a Content Security Policy that uses nonces: given the page's nonce, the plug puts it on the toolbar's script, and the toolbar's styles need no `'unsafe-inline'`. Its requests go to the app's own origin. |
 
 ### Tests and CI
 

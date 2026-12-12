@@ -36,6 +36,18 @@ defmodule Sightline.Plug do
   server:
 
       plug Sightline.Plug, allow_remote: true
+
+  ## Content Security Policy
+
+  Under a CSP that uses nonces, the toolbar's script needs the page's
+  nonce (FR22). The plug reads it from `conn.assigns.csp_nonce`, or from
+  the assign you name, and puts it on the script it adds:
+
+      plug Sightline.Plug, csp_nonce_assign: :my_nonce
+
+  The toolbar's styles are a constructable stylesheet, which needs no
+  `'unsafe-inline'`, and its requests go to the app's own origin, so the
+  policy needs `connect-src 'self'` (or `default-src 'self'`).
   """
 
   @behaviour Plug
@@ -55,7 +67,7 @@ defmodule Sightline.Plug do
                   |> binary_part(0, 10)
 
   @impl true
-  def init(opts), do: Keyword.validate!(opts, allow_remote: false)
+  def init(opts), do: Keyword.validate!(opts, allow_remote: false, csp_nonce_assign: :csp_nonce)
 
   @impl true
   def call(%Plug.Conn{path_info: [@prefix | rest]} = conn, opts) do
@@ -73,9 +85,11 @@ defmodule Sightline.Plug do
       if allowed?(conn, opts) do
         page = 12 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
+        nonce_key = opts[:csp_nonce_assign]
+
         conn
         |> put_private(:sightline_page, page)
-        |> register_before_send(&inject(&1, page))
+        |> register_before_send(&inject(&1, page, nonce_key))
       else
         conn
       end
@@ -126,7 +140,10 @@ defmodule Sightline.Plug do
   ## Injection
 
   @doc false
-  def inject(%Plug.Conn{status: 200, resp_body: body} = conn, page) when body != nil do
+  def inject(conn, page, nonce_key \\ nil)
+
+  def inject(%Plug.Conn{status: 200, resp_body: body} = conn, page, nonce_key)
+      when body != nil do
     if html?(conn) do
       body = IO.iodata_to_binary(body)
 
@@ -138,7 +155,7 @@ defmodule Sightline.Plug do
           {at, _} = List.last(matches)
           head = binary_part(body, 0, at)
           tail = binary_part(body, at, byte_size(body) - at)
-          %{conn | resp_body: [head, snippet(conn, page), tail]}
+          %{conn | resp_body: [head, snippet(conn, page, nonce(conn, nonce_key)), tail]}
       end
     else
       conn
@@ -148,17 +165,30 @@ defmodule Sightline.Plug do
     _ -> conn
   end
 
-  def inject(conn, _page), do: conn
+  def inject(conn, _page, _nonce_key), do: conn
 
   defp html?(conn) do
     Enum.any?(get_resp_header(conn, "content-type"), &String.starts_with?(&1, "text/html"))
   end
 
-  defp snippet(conn, page) do
+  defp snippet(conn, page, nonce) do
     base = base(conn)
 
+    nonce_attr =
+      if nonce, do: ~s( nonce="#{Plug.HTML.html_escape(nonce)}"), else: ""
+
     ~s(<sightline-toolbar data-page="#{page}" data-base="#{base}"></sightline-toolbar>) <>
-      ~s(<script src="#{base}/toolbar.js?v=#{@script_version}" defer></script>)
+      ~s(<script src="#{base}/toolbar.js?v=#{@script_version}"#{nonce_attr} defer></script>)
+  end
+
+  # FR22: the page's CSP nonce, from the assign the app keeps it in
+  defp nonce(_conn, nil), do: nil
+
+  defp nonce(conn, key) do
+    case conn.assigns do
+      %{^key => nonce} when is_binary(nonce) and nonce != "" -> nonce
+      _ -> nil
+    end
   end
 
   defp base(conn), do: "/" <> Enum.join(conn.script_name ++ [@prefix], "/")

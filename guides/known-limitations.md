@@ -35,17 +35,16 @@
   the query, every call to the helper counts as the same line. Three
   different lookups through the helper in one event can then show as an
   N+1. Add the helper to `:skip_modules` to report its callers instead.
-- **Writes to joined tables.** A write ends a run of duplicate reads only
-  when it writes the read's own table (`FROM`), not a table the read joins.
-  Two equal counts over a join, with an update to the joined table between
-  them, are still reported as a duplicate.
 - **Raw SQL has no call site.** Ecto records no stack trace for
   `Repo.query/3` and other raw SQL, so these queries show an unknown call
   site and an unknown table, and N+1s on them are grouped by SQL alone.
 - **Memory is bounded.** The toolbar keeps the last 200 units of work, and up
   to 1,000 queries per unit. Findings still count every query.
-- **A strict Content Security Policy** without `'self'` in `script-src` blocks
-  the toolbar's script.
+- **A Content Security Policy** must let the toolbar's script and requests
+  through: either `'self'` in `script-src`, or a nonce that `Sightline.Plug`
+  can read (see [configuration](configuration.md#content-security-policy)),
+  and `'self'` in `connect-src`. Browsers without constructable stylesheets
+  (before 2023) also need the nonce in `style-src`.
 - **CSS that targets the toolbar itself** (`sightline-toolbar { display: none }`)
   can hide it. The toolbar is shielded from your app's general styles, not
   from rules written against it.

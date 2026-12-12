@@ -101,6 +101,10 @@ defmodule Sightline.BrowserTest do
     run_check("js_errors_isolated", context)
   end
 
+  test "FR22: the toolbar works under a nonce-based Content Security Policy", context do
+    run_check("csp", context)
+  end
+
   test "NFR7: the toolbar works from the keyboard", context do
     run_check("keyboard", context)
   end

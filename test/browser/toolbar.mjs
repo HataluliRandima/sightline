@@ -71,6 +71,39 @@ function styles(elements) {
 // ---- checks ----------------------------------------------------------------
 
 const checks = {
+  // FR22: under a strict, nonce-based Content Security Policy the toolbar
+  // loads, is styled and gets its data, with no policy violation; without
+  // the nonce the policy blocks it (so the check can fail)
+  async csp(browser) {
+    const watch = async (path) => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      page.violations = [];
+      page.on("console", (msg) => {
+        if (msg.type() === "error" && /Content Security Policy/i.test(msg.text())) page.violations.push(msg.text());
+      });
+      await page.goto(url + path);
+      return page;
+    };
+
+    const page = await watch("/csp/posts");
+    // Repo.all(Post) and one author lookup per post
+    await waitInToolbar(page, (root) => root.querySelector("#count").textContent === "11 queries");
+    const styled = await inToolbar(page, (root) => ({
+      position: getComputedStyle(root.host).position,
+      sheets: root.adoptedStyleSheets.length,
+      inlineStyles: root.querySelectorAll("style").length,
+    }));
+    assert.deepEqual(styled, { position: "fixed", sheets: 1, inlineStyles: 0 });
+    assert.deepEqual(page.violations, [], "no CSP violation");
+
+    const blocked = await watch("/csp/posts?nonce=0");
+    await blocked.waitForTimeout(1_000);
+    const upgraded = await blocked.evaluate(() => !!document.querySelector("sightline-toolbar").shadowRoot);
+    assert.equal(upgraded, false, "without the nonce the policy blocks the toolbar's script");
+    assert.ok(blocked.violations.some((v) => /script/i.test(v)), "a script-src violation is reported");
+  },
+
   // FR17: a collapsed bar with the page's query count, DB time and warnings
   async bar(browser) {
     const page = await open(browser, "/posts");

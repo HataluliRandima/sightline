@@ -180,6 +180,34 @@ defmodule Sightline.ToolbarTest do
     end
   end
 
+  describe "FR22: the page's CSP nonce goes on the toolbar's script" do
+    defp script_tag(html),
+      do: Regex.run(~r{<script src="/__sightline/toolbar\.js[^>]*>}, html) |> hd()
+
+    test "from conn.assigns.csp_nonce by default, matching the page's policy", %{conn: conn} do
+      conn = get(conn, "/csp/posts")
+      [policy] = Plug.Conn.get_resp_header(conn, "content-security-policy")
+      [_, nonce] = Regex.run(~r/'nonce-([^']+)'/, policy)
+
+      assert script_tag(html_response(conn, 200)) =~ ~s( nonce="#{nonce}")
+    end
+
+    test "no nonce assign, no nonce attribute", %{conn: conn} do
+      refute conn |> get("/csp/posts?nonce=0") |> html_response(200) |> script_tag() =~ "nonce"
+    end
+
+    test "from the assign named by csp_nonce_assign, HTML-escaped" do
+      conn =
+        Plug.Test.conn(:get, "/page")
+        |> Plug.Conn.assign(:my_nonce, ~s(a"b<c))
+        |> Sightline.Plug.call(Sightline.Plug.init(csp_nonce_assign: :my_nonce))
+        |> Plug.Conn.put_resp_content_type("text/html")
+        |> Plug.Conn.send_resp(200, "<html><body></body></html>")
+
+      assert script_tag(conn.resp_body) =~ ~s( nonce="a&quot;b&lt;c")
+    end
+  end
+
   describe "a request whose router pipeline raised" do
     test "is closed as failed by the next request on the connection, which stands alone",
          %{conn: conn} do

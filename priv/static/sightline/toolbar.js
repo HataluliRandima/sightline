@@ -8,6 +8,10 @@
 
   if (!window.customElements || window.customElements.get("sightline-toolbar")) return;
 
+  // The page's CSP nonce, which Sightline.Plug put on this script (FR22):
+  // used only where a browser can't take a constructable stylesheet.
+  var NONCE = (document.currentScript && document.currentScript.nonce) || "";
+
   var CSS = [
     // The page's CSS still matches the host element (a `* { ... }` rule
     // does), and inherited properties would flow in from there. So the host
@@ -70,6 +74,22 @@
   // the kinds hidden from the timeline when they ran no query
   var QUIET = { render: true, lc_update: true, handle_params: true };
   var MAX_UNITS = 200;
+
+  // A constructable stylesheet is not inline CSS, so a Content Security
+  // Policy without 'unsafe-inline' in style-src allows it (FR22). Older
+  // browsers get a <style> element carrying the page's nonce.
+  function adoptStyles(root) {
+    if ("adoptedStyleSheets" in root && window.CSSStyleSheet &&
+        "replaceSync" in window.CSSStyleSheet.prototype) {
+      var sheet = new window.CSSStyleSheet();
+      sheet.replaceSync(CSS);
+      root.adoptedStyleSheets = [sheet];
+    } else {
+      var style = el("style", { text: CSS });
+      if (NONCE) style.nonce = NONCE;
+      root.appendChild(style);
+    }
+  }
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -144,7 +164,7 @@
     this.panel = el("div", { id: "panel", hidden: "", role: "region", "aria-labelledby": "title" },
       [el("header", null, [this.heading, el("span", null, [this.back, this.close])]), this.timeline, this.detail]);
 
-    this.root.appendChild(el("style", { text: CSS }));
+    adoptStyles(this.root);
     this.root.appendChild(el("div", { className: "sl" }, [this.panel, this.bar]));
 
     this.bar.addEventListener("click", function () { self.safe(function () { self.toggle(); }); });

@@ -10,6 +10,14 @@
   association load: one foreign-key condition, selecting rows. Existence
   checks (`SELECT 1 ...`) and lookups with more conditions now say
   "consider preloading" instead of naming a wrong association (FR12).
+- A write to a table a read joins (or reads in a subquery) now ends a run of
+  duplicates of that read, as a write to the table it reads from already
+  did (FR13).
+- The toolbar works under a Content Security Policy that uses nonces:
+  `Sightline.Plug` puts the page's nonce (from `conn.assigns.csp_nonce`, or
+  the assign named by `csp_nonce_assign:`) on the toolbar's script, and the
+  toolbar's styles are a constructable stylesheet, so `style-src` needs no
+  `'unsafe-inline'` (FR22).
 
 ## 0.1.0 (2026-12-12)
 
