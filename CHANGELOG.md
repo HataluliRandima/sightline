@@ -1,24 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Raw SQL (`Repo.query/3`) on a repo with `stacktrace: true` no longer
-  tells you to turn stack traces on: Ecto records none for raw SQL, and the
-  message now says so. Findings on raw SQL name "an unknown table" instead
-  of "no table" (FR8).
-- Preload hints name an association only for a query shaped like an
-  association load: one foreign-key condition, selecting rows. Existence
-  checks (`SELECT 1 ...`) and lookups with more conditions now say
-  "consider preloading" instead of naming a wrong association (FR12).
-- A write to a table a read joins (or reads in a subquery) now ends a run of
-  duplicates of that read, as a write to the table it reads from already
-  did (FR13).
-- The toolbar works under a Content Security Policy that uses nonces:
-  `Sightline.Plug` puts the page's nonce (from `conn.assigns.csp_nonce`, or
-  the assign named by `csp_nonce_assign:`) on the toolbar's script, and the
-  toolbar's styles are a constructable stylesheet, so `style-src` needs no
-  `'unsafe-inline'` (FR22).
-
 ## 0.1.0 (2026-12-12)
 
 First release, a beta. Detection was checked on two open-source LiveView
@@ -40,9 +21,22 @@ apps; what it still gets wrong is listed in the known-limitations guide.
   duplicate, not as an N+1 with a preload hint; reads that lock rows
   (`SELECT ... FOR UPDATE`, `FOR SHARE`) are never flagged; and a write to a
   table between two equal reads ends the run of duplicates, since the later
-  read can return different data.
+  read can return different data. That includes a write to a table the read
+  joins or reads in a subquery.
+- Raw SQL (`Repo.query/3`), which Ecto records no stack trace for, is
+  reported from an unknown call site on an unknown table, and the message
+  says so instead of asking for `stacktrace: true` (FR8).
+- Preload hints name an association only for a query shaped like an
+  association load: one foreign-key condition, selecting rows. Existence
+  checks (`SELECT 1 ...`) and lookups with more conditions say "consider
+  preloading" (FR12).
+- The toolbar works under a Content Security Policy that uses nonces:
+  `Sightline.Plug` puts the page's nonce (from `conn.assigns.csp_nonce`, or
+  the assign named by `csp_nonce_assign:`) on the toolbar's script, and the
+  toolbar's styles are a constructable stylesheet, so `style-src` needs no
+  `'unsafe-inline'` (FR22).
 - Findings from background work (queries outside any request or LiveView,
-  grouped until the process is idle) are no longer logged by default: one
+  grouped until the process is idle) are not logged by default: one
   such unit can span several messages of a long-lived process, which caused
   most of the false findings in the trial. `log_background: true` logs them;
   the assertions check them either way (FR25).
