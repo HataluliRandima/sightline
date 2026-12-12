@@ -46,6 +46,9 @@ defmodule Sightline.Format do
   def call_site(nil, :disabled, repo),
     do: "an unknown call site (set stacktrace: true on #{mod(repo) || "the repo"} to see it)"
 
+  def call_site(nil, :not_recorded, _repo),
+    do: "an unknown call site (Ecto records no stack trace for raw SQL)"
+
   def call_site(nil, _status, _repo), do: "an unknown call site (no app frame on the stack)"
 
   def call_site(%{module: m, function: f, arity: a} = site, _status, _repo) do
@@ -81,7 +84,7 @@ defmodule Sightline.Format do
   end
 
   defp table(%Finding{source: source}) when is_binary(source), do: inspect(source)
-  defp table(_), do: "no table"
+  defp table(_), do: "an unknown table"
 
   @doc "SQL on one line, cut to `max` characters."
   def sql(sql, max \\ 200) do

@@ -13,7 +13,8 @@ defmodule Sightline.CallSite do
           otp_apps: MapSet.t(atom()),
           skip: [String.t()],
           skip_exact: MapSet.t(module()),
-          verdicts: %{module() => boolean()}
+          verdicts: %{module() => boolean()},
+          stacktrace_repos: %{module() => boolean()}
         }
 
   @spec new_ctx([atom()], [module()]) :: ctx()
@@ -22,7 +23,8 @@ defmodule Sightline.CallSite do
       otp_apps: MapSet.new(otp_apps),
       skip: ["Elixir.Sightline." | Enum.map(skip_modules, &(Atom.to_string(&1) <> "."))],
       skip_exact: MapSet.new(skip_modules),
-      verdicts: %{}
+      verdicts: %{},
+      stacktrace_repos: %{}
     }
   end
 
@@ -30,7 +32,13 @@ defmodule Sightline.CallSite do
   Returns `{call_site | nil, status, ctx}`; `ctx` carries a module -> app
   cache across calls.
   """
-  def resolve(nil, _initial_call, _repo, ctx), do: {nil, :disabled, ctx}
+  def resolve(nil, _initial_call, repo, ctx) do
+    # no stacktrace: either the repo has `stacktrace: true` off, or Ecto
+    # recorded none for this query although it is on (raw SQL through
+    # Repo.query/3 and Ecto.Adapters.SQL.query/4)
+    {on?, ctx} = stacktrace_on?(repo, ctx)
+    {nil, if(on?, do: :not_recorded, else: :disabled), ctx}
+  end
 
   def resolve(stacktrace, initial_call, repo, ctx) when is_list(stacktrace) do
     case find_app_frame(stacktrace, repo, ctx) do
@@ -54,6 +62,35 @@ defmodule Sightline.CallSite do
   end
 
   defp from_initial_call(_other, _repo, ctx), do: {nil, :no_app_frame, ctx}
+
+  # The repo's `stacktrace` option, from the adapter meta of the running repo
+  # (Ecto.Adapter.lookup_meta/1, no call into the app). Cached per repo once
+  # known; a repo that can't be looked up counts as off, uncached.
+  defp stacktrace_on?(repo, %{stacktrace_repos: cache} = ctx) do
+    case cache do
+      %{^repo => on?} ->
+        {on?, ctx}
+
+      _ ->
+        case lookup_stacktrace(repo) do
+          {:ok, on?} -> {on?, %{ctx | stacktrace_repos: Map.put(cache, repo, on?)}}
+          :error -> {false, ctx}
+        end
+    end
+  end
+
+  defp lookup_stacktrace(repo) when is_atom(repo) and not is_nil(repo) do
+    case Ecto.Adapter.lookup_meta(repo) do
+      %{stacktrace: on?} -> {:ok, on? == true}
+      %{} -> {:ok, false}
+    end
+  rescue
+    _ -> :error
+  catch
+    _, _ -> :error
+  end
+
+  defp lookup_stacktrace(_repo), do: :error
 
   defp find_app_frame([], _repo, ctx), do: {nil, ctx}
 

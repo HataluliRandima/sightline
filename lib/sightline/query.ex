@@ -16,6 +16,8 @@ defmodule Sightline.Query do
       or line
     * `:no_app_frame` - the stacktrace holds no frame in the app's modules
     * `:disabled` - the repo does not have `stacktrace: true`
+    * `:not_recorded` - the repo has `stacktrace: true`, but Ecto recorded
+      no stacktrace for this query (raw SQL such as `Repo.query/3`)
 
   `statement` is the kind of SQL statement (`:read`, `:lock` for a read that
   locks rows, `:write`, `:transaction` or `:other`); only plain reads are
@@ -53,7 +55,7 @@ defmodule Sightline.Query do
           pid: pid(),
           via: :self | :callers | :none,
           call_site: call_site() | nil,
-          call_site_status: :ok | :initial_call | :no_app_frame | :disabled,
+          call_site_status: :ok | :initial_call | :no_app_frame | :disabled | :not_recorded,
           stack_frames: non_neg_integer()
         }
 

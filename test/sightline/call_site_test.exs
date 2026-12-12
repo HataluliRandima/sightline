@@ -104,6 +104,38 @@ defmodule Sightline.CallSiteTest do
       assert query.call_site_status == :disabled
       assert query.stack_frames == 0
     end
+
+    test "the message says how to turn stack traces on" do
+      Fixture.RepoNoStack.query!("SELECT 1")
+      [query] = unit!(kind: :background, queries: 1).queries
+
+      assert query.call_site_status == :disabled
+
+      assert Sightline.Format.call_site(query) ==
+               "an unknown call site (set stacktrace: true on Fixture.RepoNoStack to see it)"
+    end
+  end
+
+  describe "FR8: raw SQL, which Ecto records no stack trace for" do
+    test "with stacktrace: true on, the message does not ask to turn it on" do
+      Fixture.Repo.query!("SELECT 1")
+      [query] = unit!(kind: :background, queries: 1).queries
+
+      assert query.call_site == nil
+      assert query.call_site_status == :not_recorded
+
+      assert Sightline.Format.call_site(query) ==
+               "an unknown call site (Ecto records no stack trace for raw SQL)"
+    end
+
+    test "a raw-SQL finding names an unknown table, not none" do
+      for _ <- 1..2, do: Fixture.Repo.query!("SELECT name FROM authors WHERE id = 1")
+      [finding] = unit!(kind: :background, queries: 2).findings
+
+      assert Sightline.Format.finding(finding, %{kind: :background, pid: self()}) =~
+               "the same query on an unknown table ran 2 times from an unknown call site " <>
+                 "(Ecto records no stack trace for raw SQL)"
+    end
   end
 
   describe "FR8: stack depth (DESIGN.md section 5)" do

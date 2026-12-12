@@ -47,7 +47,7 @@ defmodule Sightline.Finding do
           sql: String.t(),
           fingerprint: non_neg_integer(),
           call_site: Sightline.Query.call_site() | nil,
-          call_site_status: :ok | :initial_call | :no_app_frame | :disabled,
+          call_site_status: :ok | :initial_call | :no_app_frame | :disabled | :not_recorded,
           call_sites: [Sightline.Query.call_site() | nil],
           first_seq: non_neg_integer(),
           hint: hint() | nil,
