@@ -151,6 +151,39 @@ defmodule Sightline.AnalysisTest do
                analyze([q(1, params: [7]), write, q(3, params: [7], site: @site_b)])
     end
 
+    test "a write to a table the read joins ends it too" do
+      count =
+        ~s{SELECT count(*) FROM "media_items" AS m0 INNER JOIN "sources" AS s1 ON s1."id" = m0."source_id"}
+
+      write = q(2, sql: ~s{UPDATE "sources" SET "last_indexed_at" = ?1}, source: "sources")
+      read = fn seq -> q(seq, sql: count, source: "media_items", params: []) end
+
+      assert analyze([read.(1), write, read.(3)]) == []
+      # without the write, a duplicate
+      assert [%Finding{type: :duplicate, count: 2}] = analyze([read.(1), read.(3)])
+    end
+
+    test "and a write to a table in a subquery" do
+      sql =
+        ~s{SELECT a0."id" FROM "authors" AS a0 WHERE a0."id" IN (SELECT p0."author_id" FROM "posts" AS p0)}
+
+      write = q(2, sql: ~s{DELETE FROM "posts"}, source: "posts")
+      assert analyze([q(1, sql: sql, params: []), write, q(3, sql: sql, params: [])]) == []
+    end
+
+    test "an ended run is forgotten under every table it uses" do
+      join =
+        ~s{SELECT a0."id" FROM "authors" AS a0 INNER JOIN "posts" AS p1 ON p1."author_id" = a0."id"}
+
+      acc =
+        [q(1, sql: join, params: [7]), q(2, sql: join, params: [7]), q(3, sql: @update)]
+        |> Enum.reduce(Analysis.new(), &Analysis.add(&2, &1, 100))
+
+      assert acc.dup_tables == %{}
+      assert acc.duplicates == %{}
+      assert [%{count: 2}] = acc.closed
+    end
+
     test "a write to an unknown table (raw SQL) ends every run" do
       write = q(2, sql: "UPDATE authors SET name = 'x'", source: nil)
       assert analyze([q(1, params: [7]), write, q(3, params: [7])]) == []

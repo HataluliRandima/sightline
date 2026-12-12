@@ -170,6 +170,20 @@ defmodule Sightline.DetectionTest do
       assert unit!(kind: :background, queries: 3).findings == []
     end
 
+    test "so does a write to a table the read joins" do
+      import Ecto.Query
+
+      count = fn ->
+        Repo.aggregate(from(c in Fixture.Comment, join: p in Post, on: p.id == c.post_id), :count)
+      end
+
+      count.()
+      Repo.update_all(Post, set: [title: "renamed"])
+      count.()
+
+      assert unit!(kind: :background, queries: 3).findings == []
+    end
+
     test "a write to another table does not" do
       Repo.get(Fixture.Author, 1)
       Repo.update_all(Post, set: [title: "renamed"])

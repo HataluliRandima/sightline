@@ -8,7 +8,8 @@ defmodule Sightline.Analysis do
   #   groups      {repo, fingerprint, call site} =>
   #                 %{count, first_seq, first, hint, varied}
   #   duplicates  {repo, sql, params_hash} => %{count, first_seq, first, group_keys}
-  #   dup_tables  table (or nil, unknown) => keys in `duplicates` reading it
+  #   dup_tables  table (or nil, unknown) => set of keys in `duplicates` whose
+  #               read uses it: reads from it or joins it
   #   closed      duplicate runs (count >= 2) that a write ended
   #   sources     table => seq of the first read from it (for FR12)
   #
@@ -16,7 +17,8 @@ defmodule Sightline.Analysis do
   # statements are never findings (FR11). A group is an N+1 only if its
   # queries vary (`varied`): the same query with the same parameters every
   # time is a duplicate (FR13). A write to a table ends the duplicate runs of
-  # the reads from it, since a later read can return different data (FR13).
+  # the reads that use it, the table they read from or one they join, since a
+  # later read can return different data (FR13).
   # Each map holds at most `max_keys` keys; queries that would add a key past
   # that are counted in `untracked` (FR9, NFR2).
 
@@ -136,38 +138,78 @@ defmodule Sightline.Analysis do
         %{acc | untracked: acc.untracked + 1}
 
       dups ->
-        dup = %{count: 1, first_seq: query.seq, first: query, group_keys: [group_key]}
-        tables = Map.update(acc.dup_tables, query.source, [key], &[key | &1])
-        %{acc | duplicates: Map.put(dups, key, dup), dup_tables: tables}
+        tables = read_tables(query)
+
+        dup = %{
+          count: 1,
+          first_seq: query.seq,
+          first: query,
+          group_keys: [group_key],
+          tables: tables
+        }
+
+        index =
+          Enum.reduce(tables, acc.dup_tables, fn table, index ->
+            Map.update(index, table, MapSet.new([key]), &MapSet.put(&1, key))
+          end)
+
+        %{acc | duplicates: Map.put(dups, key, dup), dup_tables: index}
     end
+  end
+
+  # the tables a read uses: the one Ecto names as its source (nil for raw
+  # SQL) and every table after a FROM or JOIN in its SQL, joins and
+  # subqueries included
+  @read_table ~r/\b(?:FROM|JOIN)\s+(?:[`"]?\w+[`"]?\.)?[`"]?(\w+)[`"]?/i
+
+  defp read_tables(%Query{source: source, sql: sql}) do
+    named = for [_, table] <- Regex.scan(@read_table, sql), do: table
+    Enum.uniq([source | named])
   end
 
   # the same SQL text with the same parameters: one query, repeated
   defp same_query?(%Query{} = a, %Query{} = b),
     do: a.sql == b.sql and a.params_hash == b.params_hash
 
-  # A write to `table` ends the runs of the reads from it, and of the reads
-  # whose table is unknown (raw SQL); a write to an unknown table ends every
-  # run. Runs already flagged are kept, the rest are forgotten.
+  # A write to `table` ends the runs of the reads that use it, and of the
+  # reads whose table is unknown (raw SQL); a write to an unknown table ends
+  # every run. Runs already flagged are kept, the rest are forgotten.
   defp close_runs(%__MODULE__{dup_tables: tables} = acc, _table, _max_keys)
        when map_size(tables) == 0,
        do: acc
 
   defp close_runs(acc, table, max_keys) do
-    {keys, tables} =
+    keys =
       case table do
         nil ->
-          {acc.dup_tables |> Map.values() |> List.flatten(), %{}}
+          Map.keys(acc.duplicates)
 
         table ->
-          {ended, tables} = Map.pop(acc.dup_tables, table, [])
-          {unknown, tables} = Map.pop(tables, nil, [])
-          {ended ++ unknown, tables}
+          empty = MapSet.new()
+          MapSet.union(Map.get(acc.dup_tables, table, empty), Map.get(acc.dup_tables, nil, empty))
       end
 
-    {ended, duplicates} = Map.split(acc.duplicates, keys)
+    {ended, duplicates} = Map.split(acc.duplicates, Enum.to_list(keys))
 
-    Enum.reduce(ended, %{acc | duplicates: duplicates, dup_tables: tables}, fn
+    # forget the ended runs under every table they were listed by
+    index =
+      Enum.reduce(ended, acc.dup_tables, fn {key, dup}, index ->
+        Enum.reduce(dup.tables, index, fn table, index ->
+          case Map.fetch(index, table) do
+            {:ok, keys} ->
+              keys = MapSet.delete(keys, key)
+
+              if MapSet.size(keys) == 0,
+                do: Map.delete(index, table),
+                else: Map.put(index, table, keys)
+
+            :error ->
+              index
+          end
+        end)
+      end)
+
+    Enum.reduce(ended, %{acc | duplicates: duplicates, dup_tables: index}, fn
       {_key, %{count: count} = dup}, acc when count >= 2 ->
         if length(acc.closed) < max_keys,
           do: %{acc | closed: [dup | acc.closed]},
