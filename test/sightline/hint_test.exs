@@ -111,6 +111,41 @@ defmodule Sightline.HintTest do
       assert %{kind: :uncertain, candidates: []} = suggest({"SELECT * FROM posts", "posts"}, %{})
     end
 
+    # shapes from the real-app trial whose named hints were wrong: only a
+    # query a preload would run names an association
+    test "an existence check names no association", %{index: index} do
+      import Ecto.Query
+
+      sql =
+        sql_of(fn ->
+          Repo.exists?(
+            from(c in Comment, join: p in Post, on: p.id == c.post_id, where: c.post_id == 1)
+          )
+        end)
+
+      assert %{kind: :uncertain} = hint = suggest(sql, index)
+      assert Hint.text(hint) == "consider preloading"
+    end
+
+    test "a lookup by the foreign key and another condition names no association",
+         %{index: index} do
+      import Ecto.Query
+
+      sql =
+        sql_of(fn -> Repo.all(from(c in Comment, where: c.post_id == 1 and c.body == "x")) end)
+
+      assert %{kind: :uncertain} = hint = suggest(sql, index)
+      # the candidates stay in the data
+      assert {Post, :comments} in hint.candidates
+    end
+
+    test "a lock or an ORDER BY after the one condition still names it", %{index: index} do
+      for tail <- [~s{ ORDER BY c0."post_id"}, " LIMIT 10", " FOR UPDATE"] do
+        sql = ~s{SELECT c0."id" FROM "comments" AS c0 WHERE (c0."post_id" = $1)} <> tail
+        assert %{kind: :preload, association: :comments} = suggest({sql, "comments"}, index), tail
+      end
+    end
+
     test "each adapter's dialect", %{index: index} do
       dialects = [
         # Postgres: $n placeholders, = ANY($1) for a list

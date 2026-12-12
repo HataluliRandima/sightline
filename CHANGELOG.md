@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Raw SQL (`Repo.query/3`) on a repo with `stacktrace: true` no longer
+  tells you to turn stack traces on: Ecto records none for raw SQL, and the
+  message now says so. Findings on raw SQL name "an unknown table" instead
+  of "no table" (FR8).
+- Preload hints name an association only for a query shaped like an
+  association load: one foreign-key condition, selecting rows. Existence
+  checks (`SELECT 1 ...`) and lookups with more conditions now say
+  "consider preloading" instead of naming a wrong association (FR12).
+
 ## 0.1.0 (2026-12-12)
 
 First release, a beta. Detection was checked on two open-source LiveView

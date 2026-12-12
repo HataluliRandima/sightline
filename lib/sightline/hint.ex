@@ -14,6 +14,12 @@ defmodule Sightline.Hint do
   #   4. Otherwise the match is uncertain: "consider preloading", naming
   #      none (the candidates stay in the data, not in the text).
   #
+  # Only a query shaped like an association load names an association: its
+  # WHERE clause is the one foreign-key condition a preload would use, and
+  # it selects rows. An existence check (`SELECT 1 ...`) or a lookup with
+  # more conditions (`WHERE source_id = ? AND worker = ?`) is not what a
+  # preload would run, so naming one would be wrong (real-app trial, FR12).
+  #
   # A repeated aggregate (`SELECT count(*) ... WHERE post_id = ?`) is fixed by
   # one grouped query rather than a preload; its hint says so.
 
@@ -32,6 +38,9 @@ defmodule Sightline.Hint do
                )
   @predicate Regex.compile!(@ident <> ~S{\.} <> @ident <> ~S{\s*(?:=|\bIN\b)}, "i")
   @aggregate ~r/\A\s*SELECT\s+(?:count|sum|avg|min|max)\s*\(/i
+  @existence ~r/\A\s*SELECT\s+(?:1|TRUE|EXISTS)\b/i
+  # the WHERE clause, up to the clause after it
+  @where ~r/\bWHERE\b(.*?)(?:\bORDER\s+BY\b|\bGROUP\s+BY\b|\bHAVING\b|\bLIMIT\b|\bOFFSET\b|\bFOR\s+(?:UPDATE|SHARE|NO|KEY)\b|\z)/is
 
   @doc """
   The hint for a repeated query `sql` reading `source`, given the tables read
@@ -43,7 +52,7 @@ defmodule Sightline.Hint do
     candidates = candidates(sql, source, index)
 
     picked =
-      case candidates do
+      case if(association_load?(sql), do: candidates, else: []) do
         [one] ->
           one
 
@@ -83,6 +92,14 @@ defmodule Sightline.Hint do
     do: "load #{inspect(assoc)} for every #{inspect(schema)} in one query grouped by #{fk}"
 
   def text(_), do: "consider preloading"
+
+  defp association_load?(sql) do
+    not Regex.match?(@existence, sql) and
+      case Regex.run(@where, sql, capture: :all_but_first) do
+        [where] -> not Regex.match?(~r/\b(?:AND|OR)\b/i, where)
+        nil -> false
+      end
+  end
 
   defp candidates(sql, source, index) do
     aliases =

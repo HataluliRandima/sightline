@@ -22,11 +22,14 @@
   found. A function that ends with the repo call (`def list, do: Repo.all(Post)`)
   is reported at the line that called it, because the BEAM drops the frame of a
   call in tail position.
-- **Hints read the SQL.** The suggested fix comes from the query's text. Hand-written
-  SQL, fragments or unusual joins can leave it at "consider preloading". A
-  named association can also be wrong when the repeated query is not an
-  association load at all, such as an aggregate (`MIN`, `count`) or an
-  existence check (`SELECT 1 ... JOIN`).
+- **Hints read the SQL.** The suggested fix comes from the query's text, and
+  names an association only when the query looks like one a preload would
+  run: a single foreign-key condition, selecting rows. Anything else, such as
+  hand-written SQL, a lookup with more conditions (including an
+  association's own `where:` filter) or an existence check, says "consider
+  preloading". A repeated aggregate (`count`, `MIN`) gets a grouped-query
+  hint, which can be beside the point when each result depends on the
+  previous write.
 - **A shared helper is one call site.** The call site is the first frame in
   your code, so when a helper such as `Tasks.list_for(source, filter)` runs
   the query, every call to the helper counts as the same line. Three
@@ -38,8 +41,7 @@
   them, are still reported as a duplicate.
 - **Raw SQL has no call site.** Ecto records no stack trace for
   `Repo.query/3` and other raw SQL, so these queries show an unknown call
-  site and "no table", and the message suggests `stacktrace: true` even
-  when it is already on.
+  site and an unknown table, and N+1s on them are grouped by SQL alone.
 - **Memory is bounded.** The toolbar keeps the last 200 units of work, and up
   to 1,000 queries per unit. Findings still count every query.
 - **A strict Content Security Policy** without `'self'` in `script-src` blocks
